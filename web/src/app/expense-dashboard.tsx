@@ -390,47 +390,27 @@ export default function ExpenseDashboard({
 
         <div className="flex items-center gap-3">
           {/* Month picker, matching the budget sheet's prev/next control. */}
-          <div className="flex items-center gap-1 rounded-xl border border-amber-900/20 bg-white px-2 py-1.5 shadow-sm">
+          <div className="flex h-9 items-center gap-1 rounded-lg border border-amber-900/15 bg-white px-1">
             <button
               type="button"
               onClick={() => shiftPeriod(-1)}
               aria-label="Previous month"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-900/70 transition-colors hover:bg-amber-900/5"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/60 hover:bg-amber-900/5"
             >
-              <svg
-                width={18}
-                height={18}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <polyline points="15 18 9 12 15 6" />
               </svg>
             </button>
-            <span className="min-w-32 text-center text-sm font-semibold text-zinc-900">
-              {MONTHS[selectedMonth]} {selectedYear}
+            <span className="min-w-28 text-center text-xs font-semibold text-zinc-900">
+              {MONTHS[selectedMonth].slice(0, 3)} {selectedYear}
             </span>
             <button
               type="button"
               onClick={() => shiftPeriod(1)}
               aria-label="Next month"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-900/70 transition-colors hover:bg-amber-900/5"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/60 hover:bg-amber-900/5"
             >
-              <svg
-                width={18}
-                height={18}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <polyline points="9 18 15 12 9 6" />
               </svg>
             </button>
@@ -651,7 +631,7 @@ export default function ExpenseDashboard({
       </div>
       </div>
 
-      <div className="w-full shrink-0 lg:w-[380px]">
+      <div className="w-full shrink-0 lg:w-95">
         <SpendingCharts expenses={expenses} anchorMonth={periodKey} />
       </div>
 
