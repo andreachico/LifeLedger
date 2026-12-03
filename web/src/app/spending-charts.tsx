@@ -66,22 +66,19 @@ function SpendingOverview({
   const gridLines = [1, 0.75, 0.5, 0.25, 0].map((f) => Math.round(niceMax * f));
 
   return (
-    <div className="rounded-xl border border-amber-900/20 bg-white p-6 shadow-sm">
+    <div className="rounded-2xl border border-amber-900/20 bg-white p-6 shadow-sm">
       <div className="flex items-start justify-between">
         <div>
-          <h2 className="text-lg font-semibold tracking-tight text-zinc-900">
+          <h2 className="font-serif text-3xl leading-none text-zinc-900">
             Spending overview
           </h2>
-          <p className="text-sm text-amber-900/70">
+          <p className="mt-2 text-sm text-amber-900/65">
             {planned
-              ? "Your overall planned expenses over the last 6 months"
-              : "Your expenses over the last 6 months"}
+              ? "Recorded expenses · Jun–Nov 2026"
+              : "Recorded expenses over the last 6 months"}
           </p>
         </div>
-        <div className="flex items-center gap-2 text-sm text-amber-900/70">
-          <span className="h-3 w-3 rounded-sm bg-amber-800" />
-          {planned ? "Overall expenses" : "Total spent"}
-        </div>
+        <p className="text-xs text-amber-900/55">6 months</p>
       </div>
 
       <div className="mt-6 flex gap-3">
@@ -123,7 +120,9 @@ function SpendingOverview({
                       </div>
                     )}
                     <div
-                      className="w-full max-w-10 rounded-t-md bg-amber-800"
+                      className={`w-full max-w-10 rounded-t-md ${
+                        isCurrent ? "bg-orange-700/80" : "bg-emerald-100"
+                      }`}
                       style={{ height: `${heightPct}%` }}
                       title={`${m.label}: ${currency.format(m.total)}`}
                     />
@@ -169,19 +168,30 @@ function WhereItWent({ data }: { data: Segment[] }) {
   let cumulative = 0;
 
   return (
-    <div className="rounded-xl border border-amber-900/20 bg-white p-6 shadow-sm">
-      <div className="flex items-start justify-between">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight text-zinc-900">
-            Where it went
-          </h2>
-          <p className="text-sm text-amber-900/70">Spending by category</p>
-        </div>
-        <span className="text-amber-900/40">···</span>
+    <div className="rounded-2xl border border-amber-900/20 bg-white p-6 shadow-sm">
+      <h2 className="font-serif text-3xl leading-none text-zinc-900">
+        Where it goes
+      </h2>
+      <p className="mt-2 text-sm text-amber-900/65">
+        November 2026 · budget categories
+      </p>
+      <div className="mt-5 grid grid-cols-2 rounded-xl border border-amber-900/15 bg-amber-900/2.5 p-1 text-sm">
+        <button
+          type="button"
+          className="h-9 rounded-lg border border-emerald-800 bg-white text-zinc-900"
+        >
+          Assigned
+        </button>
+        <button
+          type="button"
+          className="h-9 rounded-lg text-amber-900/60"
+        >
+          Paid
+        </button>
       </div>
 
-      <div className="mt-6 flex flex-wrap items-center justify-center gap-8">
-        <div className="relative h-44 w-44 shrink-0">
+      <div className="mt-6 flex items-center justify-between gap-5">
+        <div className="relative h-40 w-40 shrink-0">
           <svg
             viewBox="0 0 160 160"
             className="h-full w-full -rotate-90"
@@ -241,7 +251,7 @@ function WhereItWent({ data }: { data: Segment[] }) {
           </div>
         </div>
 
-        <ul className="flex-1 space-y-3 text-sm text-zinc-900">
+        <ul className="flex-1 space-y-2.5 text-sm text-zinc-900">
           {segments.length === 0 ? (
             <li className="text-amber-900/60">No spending yet.</li>
           ) : (
@@ -289,7 +299,7 @@ export default function SpendingCharts({
   anchorMonth?: string;
 }) {
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       <SpendingOverview
         buckets={overview ?? expenseBuckets(expenses, anchorMonth)}
         planned={overview != null}
