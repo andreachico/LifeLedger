@@ -164,7 +164,7 @@ export default function DatePicker({
       </button>
 
       {open && (
-        <div className="absolute left-0 z-20 mt-2 w-72 rounded-2xl border border-amber-900/15 bg-white p-4 shadow-xl shadow-amber-900/10">
+        <div data-date-picker-popover="true" className="absolute left-0 z-20 mt-2 w-72 rounded-2xl border border-amber-900/15 bg-white p-4 shadow-xl shadow-amber-900/10">
           {monthOnly ? (
             <>
               <div className="mb-3 flex items-center justify-between">
