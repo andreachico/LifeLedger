@@ -108,7 +108,7 @@ export default function TravelPage() {
   const [loadOk, setLoadOk] = useState(false);
   const [refYear, setRefYear] = useState(() => String(new Date().getFullYear()));
   // Sinking-fund deposits from the budget sheet, flattened for name matching.
-  const [funds, setFunds] = useState<{ match: string; total: number }[]>([]);
+  const [funds, setFunds] = useState<{ match: string; exact?: string; total: number }[]>([]);
 
   // Add/edit destination modal, and add/edit item modal.
   const [destModal, setDestModal] = useState<
@@ -150,8 +150,9 @@ export default function TravelPage() {
   }, [destinations, loaded, loadOk]);
 
   // Load how much has already been paid into each trip's sinking fund from the
-  // budget sheet. Amounts are summed across every saved month; labels come from
-  // the current month's plan so trips can be matched by city name. If the
+  // budget sheet. A month only counts when that exact row is marked paid in the
+  // budget sheet (checkbox creates a "paid:<section>:<row>" marker). Labels come
+  // from the current month's plan so trips can be matched by city name. If the
   // backend is unreachable we simply show 0.
   useEffect(() => {
     let active = true;
@@ -161,12 +162,40 @@ export default function TravelPage() {
           getBudgetBreakdown(),
           getBudgetPlan(currentMonth()),
         ]);
-        const rows: { match: string; total: number }[] = [];
+
+        const paidMonthsByKey = new Map<string, Set<string>>();
         for (const [key, months] of Object.entries(breakdown)) {
-          if (!key.startsWith("sinking:")) continue;
-          const total = Object.values(months).reduce((s, n) => s + n, 0);
-          const label = plan[key]?.category ?? "";
-          rows.push({ match: `${key} ${label}`.toLowerCase(), total });
+          if (!key.startsWith("paid:")) continue;
+          paidMonthsByKey.set(key.slice("paid:".length), new Set(Object.keys(months)));
+        }
+
+        const rows: { match: string; exact?: string; total: number }[] = [];
+        for (const [key, months] of Object.entries(breakdown)) {
+          if (
+            key.startsWith("paid:") ||
+            key.startsWith("hidden:") ||
+            key.startsWith("table:") ||
+            key.startsWith("override:") ||
+            key.startsWith("meta:")
+          ) {
+            continue;
+          }
+
+          const entry = plan[key];
+          const travelLink = entry?.due?.startsWith("travel:")
+            ? entry.due.slice("travel:".length).trim()
+            : "";
+          if (!key.startsWith("sinking:") && !travelLink) continue;
+
+          const paidMonths = paidMonthsByKey.get(key);
+          if (!paidMonths || paidMonths.size === 0) continue;
+          const total = Object.entries(months).reduce(
+            (s, [month, n]) => (paidMonths.has(month) ? s + n : s),
+            0,
+          );
+
+          const label = travelLink || entry?.category || "";
+          rows.push({ match: `${key} ${label}`.toLowerCase(), exact: travelLink, total });
         }
         if (active) setFunds(rows);
       } catch {
@@ -179,11 +208,19 @@ export default function TravelPage() {
   }, []);
 
   // Total deposited into sinking-fund rows whose key/label mentions the city.
-  const eingezahltFor = (city: string) => {
-    const needle = city.trim().toLowerCase();
-    if (!needle) return 0;
+  const eingezahltFor = (destination: Destination) => {
+    const city = destination.city.trim().toLowerCase();
+    const country = destination.country.trim().toLowerCase();
+    const exact = [destination.city.trim(), destination.country.trim()].filter(Boolean).join(", ").toLowerCase();
+    if (!city && !country) return 0;
+
     return funds
-      .filter((f) => f.match.includes(needle))
+      .filter((f) => {
+        if (f.exact) {
+          return f.exact.trim().toLowerCase() === exact;
+        }
+        return city ? f.match.includes(city) : false;
+      })
       .reduce((s, f) => s + f.total, 0);
   };
 
@@ -251,28 +288,21 @@ export default function TravelPage() {
     );
   }
 
-  // Cycle an item's status on click (todo → booked → paid → todo).
+  // Cycle an item's status on click (todo → booked → booked-paid → paid → todo).
   function cycleStatus(destId: string, itemId: string) {
     setDestinations((prev) =>
-      prev.map((d) =>
-        d.id !== destId
-          ? d
-          : {
-              ...d,
-              items: d.items.map((it) =>
-                it.id !== itemId
-                  ? it
-                  : {
-                      ...it,
-                      status:
-                        STATUS_ORDER[
-                          (STATUS_ORDER.indexOf(it.status) + 1) %
-                            STATUS_ORDER.length
-                        ],
-                    },
-              ),
-            },
-      ),
+      prev.map((d) => {
+        if (d.id !== destId) return d;
+        return {
+          ...d,
+          items: d.items.map((it) => {
+            if (it.id !== itemId) return it;
+            const nextIndex =
+              (STATUS_ORDER.indexOf(it.status) + 1) % STATUS_ORDER.length;
+            return { ...it, status: STATUS_ORDER[nextIndex] };
+          }),
+        };
+      }),
     );
   }
 
@@ -283,16 +313,16 @@ export default function TravelPage() {
     (d) => d.month.slice(0, 4) === refYear,
   );
   const totalPlan = yearDestinations.reduce(
-    (s, d) => s + statsFor(d, now, eingezahltFor(d.city)).total,
+    (s, d) => s + statsFor(d, now, eingezahltFor(d)).total,
     0,
   );
   const alreadyPaid = yearDestinations.reduce(
-    (s, d) => s + eingezahltFor(d.city),
+    (s, d) => s + eingezahltFor(d),
     0,
   );
   const coveredPct = totalPlan > 0 ? alreadyPaid / totalPlan : 0;
   const saveThisMonth = yearDestinations.reduce((s, d) => {
-    const st = statsFor(d, now, eingezahltFor(d.city));
+    const st = statsFor(d, now, eingezahltFor(d));
     return s + (st.monthsDelta >= 0 ? st.perMonth : 0);
   }, 0);
 
@@ -385,7 +415,7 @@ export default function TravelPage() {
           <DestinationCard
             key={dest.id}
             dest={dest}
-            stats={statsFor(dest, now, eingezahltFor(dest.city))}
+            stats={statsFor(dest, now, eingezahltFor(dest))}
             onEdit={() => setDestModal({ mode: "edit", dest })}
             onDelete={() => deleteDestination(dest.id)}
             onAddItem={() => setItemModal({ destId: dest.id })}

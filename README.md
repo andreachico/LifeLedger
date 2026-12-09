@@ -143,17 +143,20 @@ Two optional environment variables control sessions:
 
 ### Frontend (Next.js)
 
-A small dashboard UI lives in `web/`. Run it alongside the API:
+A small dashboard UI lives in `web/`. Run both the frontend and API together:
 
 ```bash
-# terminal 1 — the Go API (in-memory or Postgres, your choice)
-go run .
-
-# terminal 2 — the frontend
 cd web
 npm install   # first time only
 npm run dev
 ```
+
+`npm run dev` starts Next.js on `http://localhost:3000`, starts the PostgreSQL
+service on port 5433, and runs the Go API on `http://localhost:8080`. Docker
+Desktop must be running. To run only the frontend or API, use `npm run dev:web`
+or `npm run dev:api`. Use `npm run dev:memory` to start both Next.js and the API
+with an in-memory store without PostgreSQL, or `npm run dev:api:memory` to run
+only the API in memory.
 
 Open http://localhost:3000. The browser calls same-origin `/api/*`, which
 Next.js proxies to the Go API on `:8080` (configured in `web/next.config.ts`),
