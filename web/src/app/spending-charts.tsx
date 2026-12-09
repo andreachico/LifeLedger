@@ -7,17 +7,21 @@ const currency = new Intl.NumberFormat("en-IE", {
 
 // Warm amber ramp so the donut segments stay within the brown aesthetic.
 const PALETTE = [
-  "#78350f",
-  "#b45309",
-  "#d97706",
-  "#f59e0b",
-  "#fbbf24",
-  "#fcd34d",
-  "#92400e",
-  "#a16207",
+  "#2a694c",
+  "#cc733f",
+  "#2f8399",
+  "#cda13b",
+  "#8c5a2f",
+  "#517a64",
+  "#9c7d2f",
+  "#3f6c79",
 ];
 
 const MONTH_FMT = new Intl.DateTimeFormat("en-US", { month: "short" });
+const MONTH_LONG_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  year: "numeric",
+});
 
 // One bar in the overview chart.
 export type OverviewBucket = { label: string; total: number };
@@ -150,10 +154,22 @@ function SpendingOverview({
 
 export type Segment = { category: string; amount: number };
 
-function WhereItWent({ data }: { data: Segment[] }) {
+function whereItWentMonthLabel(anchorMonth?: string): string {
+  const d = anchorMonth
+    ? new Date(Number(anchorMonth.slice(0, 4)), Number(anchorMonth.slice(5, 7)) - 1, 1)
+    : new Date();
+  return MONTH_LONG_FMT.format(d);
+}
+
+function WhereItWent({
+  data,
+  anchorMonth,
+}: {
+  data: Segment[];
+  anchorMonth?: string;
+}) {
   const total = data.reduce((sum, s) => sum + s.amount, 0);
 
-  // Largest first, then assign a palette color and fraction to each slice.
   const segments = [...data]
     .sort((a, b) => b.amount - a.amount)
     .map((s, i) => ({
@@ -163,78 +179,59 @@ function WhereItWent({ data }: { data: Segment[] }) {
       color: PALETTE[i % PALETTE.length],
     }));
 
-  const radius = 60;
+  const radius = 70;
   const circumference = 2 * Math.PI * radius;
   let cumulative = 0;
 
   return (
-    <div className="rounded-2xl border border-amber-900/20 bg-white p-6 shadow-sm">
-      <h2 className="font-serif text-3xl leading-none text-zinc-900">
+    <div className="rounded-4xl border border-amber-900/20 bg-white p-5 shadow-md shadow-amber-900/10">
+      <h2 className="font-serif text-2xl leading-none text-zinc-900">
         Where it goes
       </h2>
-      <p className="mt-2 text-sm text-amber-900/65">
-        November 2026 · budget categories
+      <p className="mt-1.5 text-sm text-amber-900/65">
+        {whereItWentMonthLabel(anchorMonth)} · actual spending
       </p>
-      <div className="mt-5 grid grid-cols-2 rounded-xl border border-amber-900/15 bg-amber-900/2.5 p-1 text-sm">
-        <button
-          type="button"
-          className="h-9 rounded-lg border border-emerald-800 bg-white text-zinc-900"
-        >
-          Assigned
-        </button>
-        <button
-          type="button"
-          className="h-9 rounded-lg text-amber-900/60"
-        >
-          Paid
-        </button>
-      </div>
 
-      <div className="mt-6 flex items-center justify-between gap-5">
-        <div className="relative h-40 w-40 shrink-0">
+      <div className="mt-3.5 flex justify-center">
+        <div className="relative h-48 w-48 max-w-full shrink-0">
           <svg
-            viewBox="0 0 160 160"
+            viewBox="0 0 200 200"
             className="h-full w-full -rotate-90"
             aria-hidden="true"
           >
             {total === 0 ? (
               <circle
-                cx="80"
-                cy="80"
+                cx="100"
+                cy="100"
                 r={radius}
                 fill="none"
                 stroke="#f0e6d6"
-                strokeWidth="14"
+                strokeWidth="24"
               />
             ) : (
               <>
-                {/* Background track so any sub-pixel seam between slices never
-                    reads as a broken gap in the ring. */}
                 <circle
-                  cx="80"
-                  cy="80"
+                  cx="100"
+                  cy="100"
                   r={radius}
                   fill="none"
                   stroke="#f0e6d6"
-                  strokeWidth="14"
+                  strokeWidth="24"
                 />
                 {segments.map((s) => {
-                  // Extend each slice by a tiny overlap so adjacent arcs meet
-                  // with no anti-aliased seam. The next slice (drawn on top)
-                  // covers the overlap, so proportions stay correct.
-                  const overlap = s.fraction < 1 ? 0.75 : 0;
+                  const overlap = s.fraction < 1 ? 1 : 0;
                   const dash = s.fraction * circumference + overlap;
                   const offset = -cumulative * circumference;
                   cumulative += s.fraction;
                   return (
                     <circle
                       key={s.category}
-                      cx="80"
-                      cy="80"
+                      cx="100"
+                      cy="100"
                       r={radius}
                       fill="none"
                       stroke={s.color}
-                      strokeWidth="14"
+                      strokeWidth="24"
                       strokeDasharray={`${dash} ${circumference - dash}`}
                       strokeDashoffset={offset}
                     />
@@ -245,31 +242,36 @@ function WhereItWent({ data }: { data: Segment[] }) {
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
             <span className="text-xs text-amber-900/70">Total spent</span>
-            <span className="text-xl font-semibold tabular-nums text-zinc-900">
+            <span className="mt-1 font-serif text-lg font-semibold tracking-tight tabular-nums text-zinc-900">
               {currency.format(total)}
             </span>
           </div>
         </div>
+      </div>
 
-        <ul className="flex-1 space-y-2.5 text-sm text-zinc-900">
-          {segments.length === 0 ? (
-            <li className="text-amber-900/60">No spending yet.</li>
-          ) : (
-            segments.map((s) => (
-              <li key={s.category} className="flex items-center gap-3">
-                <span
-                  className="h-3 w-3 shrink-0 rounded-full"
-                  style={{ backgroundColor: s.color }}
-                />
-                <span className="flex-1 min-w-0 truncate">{s.category}</span>
-                <span className="font-semibold tabular-nums">
+      <ul className="mt-4 divide-y divide-amber-900/20 border-y border-amber-900/20 text-zinc-900">
+        {segments.length === 0 ? (
+          <li className="py-5 text-center text-amber-900/60">No spending yet.</li>
+        ) : (
+          segments.map((s) => (
+            <li key={s.category} className="flex items-center gap-2.5 py-3">
+              <span
+                className="h-3 w-3 shrink-0 rounded-full"
+                style={{ backgroundColor: s.color }}
+              />
+              <span className="min-w-0 flex-1 truncate text-sm leading-none">{s.category}</span>
+              <span className="flex flex-col items-end leading-none">
+                <span className="font-sans text-base tabular-nums text-zinc-900">
+                  {currency.format(s.amount)}
+                </span>
+                <span className="mt-1 text-xs text-amber-900/65 tabular-nums">
                   {Math.round(s.fraction * 100)}%
                 </span>
-              </li>
-            ))
-          )}
-        </ul>
-      </div>
+              </span>
+            </li>
+          ))
+        )}
+      </ul>
     </div>
   );
 }
@@ -304,7 +306,7 @@ export default function SpendingCharts({
         buckets={overview ?? expenseBuckets(expenses, anchorMonth)}
         planned={overview != null}
       />
-      <WhereItWent data={whereItWent ?? byCategory(expenses)} />
+      <WhereItWent data={whereItWent ?? byCategory(expenses)} anchorMonth={anchorMonth} />
     </div>
   );
 }

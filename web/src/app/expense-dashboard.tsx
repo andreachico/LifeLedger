@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { BudgetPlan, Expense } from "@/lib/types";
 import {
   createExpense,
@@ -77,6 +77,8 @@ const currency = new Intl.NumberFormat("en-IE", {
   style: "currency",
   currency: "EUR",
 });
+
+const EXPENSES_PER_PAGE = 10;
 
 const dateFmt = new Intl.DateTimeFormat("en-GB", {
   day: "2-digit",
@@ -202,9 +204,17 @@ export default function ExpenseDashboard({
   const [form, setForm] = useState(emptyForm);
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState("");
+  const [filterCategory, setFilterCategory] = useState("");
+  const [filterDate, setFilterDate] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<
+    "search" | "date" | "category"
+  >("search");
   // Whether the "Add expense" modal is open.
   const [showAddModal, setShowAddModal] = useState(false);
   const [error, setError] = useState<string | null>(initialError ?? null);
+  const [expensePage, setExpensePage] = useState(1);
+  const filterRef = useRef<HTMLDivElement>(null);
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth());
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
@@ -363,63 +373,141 @@ export default function ExpenseDashboard({
   const percentUsed =
     monthlyBudget > 0 ? Math.round((total / monthlyBudget) * 100) : 0;
 
+  const recentExpenseCategories = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of visibleExpenses) {
+      const name = e.category.trim();
+      if (name) set.add(name);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [visibleExpenses]);
+
   // Rows actually rendered: the month's expenses narrowed by the search box.
   const query = search.trim().toLowerCase();
-  const shownExpenses = query
-    ? visibleExpenses.filter(
-        (e) =>
-          e.description.toLowerCase().includes(query) ||
-          e.category.toLowerCase().includes(query),
-      )
-    : visibleExpenses;
+  const hasActiveFilters = Boolean(filterCategory || filterDate || query);
+  const shownExpenses = visibleExpenses.filter((e) => {
+    if (filterCategory && e.category !== filterCategory) return false;
+    if (filterDate && e.date !== filterDate) return false;
+    if (!query) return true;
+    return (
+      e.description.toLowerCase().includes(query) ||
+      e.category.toLowerCase().includes(query)
+    );
+  });
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(shownExpenses.length / EXPENSES_PER_PAGE),
+  );
+
+  useEffect(() => {
+    setExpensePage(1);
+  }, [selectedMonth, selectedYear, query, filterCategory, filterDate]);
+
+  // Close the compact filter popover on outside click or Escape.
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      if (filterRef.current?.contains(target)) return;
+      // BudgetDropdown renders its menu in a portal (<body>). Treat clicks
+      // inside that listbox as internal so selecting an option doesn't close
+      // this popover before the filter value updates.
+      if (target.closest('[role="listbox"]')) return;
+      // DatePicker's calendar popover should also count as internal.
+      if (target.closest('[data-date-picker-popover="true"]')) return;
+      setFilterOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFilterOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [filterOpen]);
+
+  useEffect(() => {
+    if (expensePage > totalPages) setExpensePage(totalPages);
+  }, [expensePage, totalPages]);
+
+  const pageStart = (expensePage - 1) * EXPENSES_PER_PAGE;
+  const pagedExpenses = shownExpenses.slice(
+    pageStart,
+    pageStart + EXPENSES_PER_PAGE,
+  );
+
+  const pageNumbers = useMemo(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    if (expensePage <= 4) return [1, 2, 3, 4, 5, -1, totalPages];
+    if (expensePage >= totalPages - 3) {
+      return [1, -1, totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+    }
+    return [1, -1, expensePage - 1, expensePage, expensePage + 1, -1, totalPages];
+  }, [expensePage, totalPages]);
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-8 px-4 py-10 lg:flex-row">
-      <div className="min-w-0 flex-1">
-      <header className="mb-8 flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-        <div className="flex items-center gap-3">
+    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-10">
+      <header className="mb-8 border-b border-amber-900/20 pb-7">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">
-              Variable Expenses
+            <h1 className="font-serif text-4xl leading-none tracking-tight text-zinc-900 sm:text-5xl">
+              Variable Expense
             </h1>
-            <p className="text-sm text-amber-900/70">
-              Track your day-to-day spending and see where your money goes each month.
+            <p className="mt-2 text-base text-amber-900/70">
+              Track everyday spending, stay within each category, and see where your money goes.
             </p>
           </div>
-        </div>
 
-        <div className="flex items-center gap-3">
-          {/* Month picker, matching the budget sheet's prev/next control. */}
-          <div className="flex h-9 items-center gap-1 rounded-lg border border-amber-900/15 bg-white px-1">
+          <div className="flex items-center gap-3">
+            {/* Month picker, matching the budget sheet's prev/next control. */}
+            <div className="flex h-10 items-center gap-1 rounded-xl border border-amber-900/15 bg-white px-1.5 shadow-sm">
+              <button
+                type="button"
+                onClick={() => shiftPeriod(-1)}
+                aria-label="Previous month"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-900/60 hover:bg-amber-900/5"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="15 18 9 12 15 6" />
+                </svg>
+              </button>
+              <span className="min-w-28 text-center text-sm font-medium text-zinc-900">
+                {MONTHS[selectedMonth].slice(0, 3)} {selectedYear}
+              </span>
+              <button
+                type="button"
+                onClick={() => shiftPeriod(1)}
+                aria-label="Next month"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-900/60 hover:bg-amber-900/5"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="9 18 15 12 9 6" />
+                </svg>
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={() => shiftPeriod(-1)}
-              aria-label="Previous month"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/60 hover:bg-amber-900/5"
+              onClick={() => setShowAddModal(true)}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-900 px-4 text-base font-medium text-emerald-50 shadow-sm transition-colors hover:bg-emerald-800"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <polyline points="15 18 9 12 15 6" />
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
               </svg>
-            </button>
-            <span className="min-w-28 text-center text-xs font-semibold text-zinc-900">
-              {MONTHS[selectedMonth].slice(0, 3)} {selectedYear}
-            </span>
-            <button
-              type="button"
-              onClick={() => shiftPeriod(1)}
-              aria-label="Next month"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/60 hover:bg-amber-900/5"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <polyline points="9 18 15 12 9 6" />
-              </svg>
+              Add expense
             </button>
           </div>
         </div>
       </header>
 
       <section className="mb-8">
-        <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-amber-900/20 bg-white p-5 shadow-sm">
             <div className="text-sm text-amber-900/70">Total spent</div>
             <div className="mt-2 text-3xl font-semibold tabular-nums">
@@ -460,8 +548,25 @@ export default function ExpenseDashboard({
             </div>
           </div>
         </div>
+      </section>
 
-        <div className="overflow-hidden rounded-xl border border-amber-900/20 bg-white shadow-sm">
+      <section className="mb-8 grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_26rem]">
+        <div className="space-y-6">
+          <div className="overflow-hidden rounded-xl border border-amber-900/20 bg-white shadow-sm">
+          <div className="flex items-start justify-between gap-4 border-b border-amber-900/15 px-6 py-5">
+            <div>
+              <h2 className="font-serif text-2xl leading-none text-zinc-900">
+                Category budgets
+              </h2>
+              <p className="mt-2 text-sm text-amber-900/65">
+                Actual spending against your {MONTHS[selectedMonth]} limits
+              </p>
+            </div>
+            <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-900/70">
+              {categories.length} categories
+            </span>
+          </div>
+
           <table className="w-full text-sm text-zinc-900">
             <thead>
               <tr className="bg-[#f1e8d9] text-xs font-bold uppercase tracking-wide text-amber-900">
@@ -507,133 +612,259 @@ export default function ExpenseDashboard({
               })}
             </tbody>
           </table>
+          </div>
+
+          {error && (
+            <div className="rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+              {error}
+            </div>
+          )}
+
+          <div className="overflow-hidden rounded-xl border border-amber-900/20 bg-white shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-900/10 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-semibold text-zinc-900">
+                  Recent expenses
+                </h2>
+                <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+                  {shownExpenses.length}
+                </span>
+              </div>
+              <div ref={filterRef} className="relative ml-auto flex items-center gap-1.5">
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterCategory("");
+                      setFilterDate("");
+                      setSearch("");
+                    }}
+                    className="h-9 rounded-xl border border-amber-900/15 bg-amber-50/40 px-3 text-xs font-medium text-amber-900/70 shadow-sm transition-colors hover:border-amber-600/30 hover:bg-white"
+                  >
+                    Clear
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setFilterOpen((v) => !v)}
+                  aria-expanded={filterOpen}
+                  aria-label="Open filters"
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl border border-amber-900/15 bg-amber-50/40 text-amber-900/70 shadow-sm transition-colors hover:border-amber-600/30 hover:bg-white ${
+                    filterOpen ? "border-amber-600/40 bg-white" : ""
+                  }`}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3 5h18" />
+                    <path d="M6 12h12" />
+                    <path d="M10 19h4" />
+                  </svg>
+                </button>
+
+                {filterOpen && (
+                  <div className="absolute right-0 top-full z-30 mt-2 w-72 rounded-2xl border border-amber-900/15 bg-white p-3 shadow-xl shadow-amber-900/10">
+                    <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-amber-900/10 bg-amber-50/40 p-1">
+                      {([
+                        ["search", "Search"],
+                        ["date", "Date"],
+                        ["category", "Category"],
+                      ] as const).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setActiveFilter(id)}
+                          className={`h-8 rounded-lg px-2 text-xs font-medium transition-colors ${
+                            activeFilter === id
+                              ? "bg-white text-zinc-900 shadow-sm"
+                              : "text-amber-900/65 hover:bg-amber-900/5"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {activeFilter === "search" && (
+                      <div className="relative">
+                        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-amber-900/40">
+                          <svg {...iconProps} aria-hidden="true">
+                            <circle cx="11" cy="11" r="8" />
+                            <path d="m21 21-4.3-4.3" />
+                          </svg>
+                        </span>
+                        <input
+                          type="search"
+                          value={search}
+                          onChange={(e) => setSearch(e.target.value)}
+                          placeholder="Search expenses…"
+                          className="w-full rounded-xl border border-amber-900/15 bg-amber-50/40 py-2 pl-9 pr-3 text-sm text-zinc-900 shadow-sm transition-colors focus:border-amber-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-600/20"
+                        />
+                      </div>
+                    )}
+
+                    {activeFilter === "date" && (
+                      <DatePicker
+                        value={filterDate}
+                        onChange={setFilterDate}
+                        placeholder="Any date"
+                        defaultView={periodKey}
+                      />
+                    )}
+
+                    {activeFilter === "category" && (
+                      <BudgetDropdown
+                        value={filterCategory}
+                        options={recentExpenseCategories}
+                        onChange={setFilterCategory}
+                        placeholder="All categories"
+                        ariaLabel="Filter by category"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-4 border-b border-amber-900/10 bg-[#f1e8d9] px-5 py-2 text-xs font-bold uppercase tracking-wide text-amber-900">
+              <span className="flex-1 min-w-0">Description</span>
+              <span className="w-36 shrink-0">Category</span>
+              <span className="w-28 shrink-0">Date</span>
+              <span className="w-28 shrink-0 text-center">Amount</span>
+              <span className="w-10 shrink-0" />
+            </div>
+
+            <ul className="divide-y divide-amber-900/10">
+              {pagedExpenses.map((e) => (
+                <li
+                  key={e.id}
+                  className="flex items-center gap-4 bg-white px-5 py-3 text-sm text-zinc-900 hover:bg-amber-900/5"
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-3">
+                    <CategoryIcon category={e.category} iconId={categoryIcons[e.category]} />
+                    <span className="truncate font-medium">
+                      {e.description || "—"}
+                    </span>
+                  </span>
+                  <span className="w-36 shrink-0">
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-xs font-medium ${categoryBadgeColor(
+                        e.category,
+                        categoryIcons[e.category],
+                      )}`}
+                    >
+                      {e.category}
+                    </span>
+                  </span>
+                  <span className="w-28 shrink-0 text-amber-900/70 tabular-nums">
+                    {formatDate(e.date)}
+                  </span>
+                  <span className="w-28 shrink-0 text-center font-semibold tabular-nums">
+                    {currency.format(e.amount)}
+                  </span>
+                  <span className="w-10 shrink-0 text-right">
+                    <button
+                      onClick={() => handleDelete(e.id)}
+                      aria-label={`Delete ${e.category}`}
+                      className="text-amber-900/40 hover:text-red-600"
+                    >
+                      <TrashIcon />
+                    </button>
+                  </span>
+                </li>
+              ))}
+
+              {/* Full-width row that opens the Add expense modal. */}
+              <li className="p-0">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(true)}
+                  className="flex w-full items-center gap-2 border-t border-amber-200/60 bg-linear-to-r from-amber-50/60 to-amber-100/30 px-5 py-3 text-left text-sm font-medium text-amber-900 transition-colors hover:from-amber-100/60 hover:to-amber-100/40"
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <line x1="12" y1="5" x2="12" y2="19" />
+                    <line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>
+                  Add expense
+                </button>
+              </li>
+            </ul>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-amber-900/10 px-5 py-3 text-sm text-amber-900/60">
+              <span>
+                Showing {shownExpenses.length === 0 ? 0 : pageStart + 1}-
+                {Math.min(pageStart + EXPENSES_PER_PAGE, shownExpenses.length)} of {shownExpenses.length} expenses
+              </span>
+              <div className="flex items-center gap-1 rounded-lg border border-amber-900/15 bg-white p-1">
+                <button
+                  type="button"
+                  onClick={() => setExpensePage((p) => Math.max(1, p - 1))}
+                  disabled={expensePage === 1}
+                  aria-label="Previous expense page"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/60 transition-colors hover:bg-amber-900/5 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6" />
+                  </svg>
+                </button>
+
+                {pageNumbers.map((n, idx) =>
+                  n === -1 ? (
+                    <span key={`dots-${idx}`} className="px-1 text-amber-900/45">
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setExpensePage(n)}
+                      aria-label={`Go to expense page ${n}`}
+                      aria-current={expensePage === n ? "page" : undefined}
+                      className={`flex h-7 min-w-7 items-center justify-center rounded-md px-2 text-xs font-semibold tabular-nums transition-colors ${
+                        expensePage === n
+                          ? "bg-amber-900 text-amber-50"
+                          : "text-amber-900/70 hover:bg-amber-900/5"
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ),
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setExpensePage((p) => Math.min(totalPages, p + 1))}
+                  disabled={expensePage === totalPages}
+                  aria-label="Next expense page"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/60 transition-colors hover:bg-amber-900/5 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6" />
+                  </svg>
+                </button>
+              </div>
+              <span>
+                Total{" "}
+                <span className="font-semibold tabular-nums text-zinc-900">
+                  {currency.format(total)}
+                </span>
+              </span>
+            </div>
+          </div>
+        </div>
+        <div>
+          <SpendingCharts expenses={expenses} anchorMonth={periodKey} />
         </div>
       </section>
-
-      {error && (
-        <div className="mb-6 rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-          {error}
-        </div>
-      )}
-
-      <div className="overflow-hidden rounded-xl border border-amber-900/20 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-900/10 px-5 py-4">
-          <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold text-zinc-900">
-              Recent expenses
-            </h2>
-            <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
-              {visibleExpenses.length}
-            </span>
-          </div>
-          <div className="relative">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-amber-900/40">
-              <svg {...iconProps} aria-hidden="true">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-            </span>
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search expenses…"
-              className="w-64 rounded-lg border border-amber-900/20 bg-white py-2 pl-9 pr-3 text-sm text-zinc-900"
-            />
-          </div>
-        </div>
-
-        <div className="flex items-center gap-4 border-b border-amber-900/10 bg-[#f1e8d9] px-5 py-2 text-xs font-bold uppercase tracking-wide text-amber-900">
-          <span className="flex-1 min-w-0">Description</span>
-          <span className="w-36 shrink-0">Category</span>
-          <span className="w-28 shrink-0">Date</span>
-          <span className="w-28 shrink-0 text-center">Amount</span>
-          <span className="w-10 shrink-0" />
-        </div>
-
-        <ul className="divide-y divide-amber-900/10">
-          {shownExpenses.map((e) => (
-            <li
-              key={e.id}
-              className="flex items-center gap-4 bg-white px-5 py-3 text-sm text-zinc-900 hover:bg-amber-900/5"
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-3">
-                <CategoryIcon category={e.category} iconId={categoryIcons[e.category]} />
-                <span className="truncate font-medium">
-                  {e.description || "—"}
-                </span>
-              </span>
-              <span className="w-36 shrink-0">
-                <span
-                  className={`rounded-md px-2 py-0.5 text-xs font-medium ${categoryBadgeColor(
-                    e.category,
-                    categoryIcons[e.category],
-                  )}`}
-                >
-                  {e.category}
-                </span>
-              </span>
-              <span className="w-28 shrink-0 text-amber-900/70 tabular-nums">
-                {formatDate(e.date)}
-              </span>
-              <span className="w-28 shrink-0 text-center font-semibold tabular-nums">
-                {currency.format(e.amount)}
-              </span>
-              <span className="w-10 shrink-0 text-right">
-                <button
-                  onClick={() => handleDelete(e.id)}
-                  aria-label={`Delete ${e.category}`}
-                  className="text-amber-900/40 hover:text-red-600"
-                >
-                  <TrashIcon />
-                </button>
-              </span>
-            </li>
-          ))}
-
-          {/* Full-width row that opens the Add expense modal. */}
-          <li className="p-0">
-            <button
-              type="button"
-              onClick={() => setShowAddModal(true)}
-              className="flex w-full items-center gap-2 border-t border-amber-200/60 bg-linear-to-r from-amber-50/60 to-amber-100/30 px-5 py-3 text-left text-sm font-medium text-amber-900 transition-colors hover:from-amber-100/60 hover:to-amber-100/40"
-            >
-              <svg
-                width={16}
-                height={16}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-              Add expense
-            </button>
-          </li>
-        </ul>
-
-        <div className="flex items-center justify-between border-t border-amber-900/10 px-5 py-3 text-sm text-amber-900/60">
-          <span>
-            Showing {shownExpenses.length} of {visibleExpenses.length} expenses
-          </span>
-          <span>
-            Total{" "}
-            <span className="font-semibold tabular-nums text-zinc-900">
-              {currency.format(total)}
-            </span>
-          </span>
-        </div>
-      </div>
-      </div>
-
-      <div className="w-full shrink-0 lg:w-95">
-        <SpendingCharts expenses={expenses} anchorMonth={periodKey} />
-      </div>
 
       {showAddModal && (
         <AddExpenseModal
