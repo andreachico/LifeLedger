@@ -3,10 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "concurrently --kill-others-on-fail --names api,web \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "cd .. && DB_PORT=5433 docker compose up -d db && go run .",
+    "dev:api:memory": "cd .. && DATABASE_URL= go run .",
+    "dev:web": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "dev:memory": "concurrently --kill-others-on-fail --names api,web \"npm run dev:api:memory\" \"npm run dev:web\""
   },
   "dependencies": {
     "next": "16.4.3",
@@ -18,6 +22,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "concurrently": "^10.1.0",
     "eslint": "^9",
     "eslint-config-next": "16.4.3",
     "tailwindcss": "^4",
