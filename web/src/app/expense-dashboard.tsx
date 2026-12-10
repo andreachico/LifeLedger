@@ -64,6 +64,23 @@ const categoryBadgeColor = (category: string, iconId?: string) =>
     ? iconColor(iconId)
     : categoryColor(category);
 
+const categoryProgressColor = (category: string, iconId?: string) => {
+  const name = category.toLowerCase();
+  if (iconId === "health" || name.includes("freizeit") || name.includes("entertain")) {
+    return "bg-[#ef3f43]";
+  }
+  if (iconId === "food" || iconId === "coffee" || name.includes("restaurant") || name.includes("wolt")) {
+    return "bg-[#e49a17]";
+  }
+  if (iconId === "pharmacy" || name.includes("drogerie") || name.includes("drug")) {
+    return "bg-[#cf6a35]";
+  }
+  if (iconId === "cart" || name.includes("grocery") || name.includes("grocer")) {
+    return "bg-[#198754]";
+  }
+  return "bg-amber-700";
+};
+
 // The form holds strings because <input> values are strings; we convert amount
 // to a number when submitting.
 const emptyForm = {
@@ -104,16 +121,18 @@ const iconProps = {
 function CategoryIcon({
   category,
   iconId,
+  compact = false,
 }: {
   category: string;
   iconId?: string;
+  compact?: boolean;
 }) {
   if (iconId && CATEGORY_ICONS.some((i) => i.id === iconId)) {
     return (
       <span
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${iconColor(iconId)}`}
+        className={`flex shrink-0 items-center justify-center rounded-lg ${compact ? "h-8 w-8" : "h-9 w-9"} ${iconColor(iconId)}`}
       >
-        <CategoryGlyph id={iconId} size={18} />
+        <CategoryGlyph id={iconId} size={compact ? 16 : 18} />
       </span>
     );
   }
@@ -172,7 +191,7 @@ function CategoryIcon({
   }
   return (
     <span
-      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${categoryColor(category)}`}
+      className={`flex shrink-0 items-center justify-center rounded-lg ${compact ? "h-8 w-8" : "h-9 w-9"} ${categoryColor(category)}`}
     >
       {glyph}
     </span>
@@ -552,66 +571,75 @@ export default function ExpenseDashboard({
 
       <section className="mb-8 grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_26rem]">
         <div className="space-y-6">
-          <div className="overflow-hidden rounded-xl border border-amber-900/20 bg-white shadow-sm">
-          <div className="flex items-start justify-between gap-4 border-b border-amber-900/15 px-6 py-5">
+          <div className="overflow-hidden rounded-2xl border border-amber-900/15 bg-white shadow-sm">
+          <div className="flex items-start justify-between gap-4 border-b border-amber-900/15 px-5 py-3 sm:px-6">
             <div>
-              <h2 className="font-serif text-2xl leading-none text-zinc-900">
+              <h2 className="font-serif text-2xl leading-none tracking-tight text-zinc-900">
                 Category budgets
               </h2>
-              <p className="mt-2 text-sm text-amber-900/65">
+              <p className="mt-1.5 text-xs text-amber-900/65">
                 Actual spending against your {MONTHS[selectedMonth]} limits
               </p>
             </div>
-            <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-900/70">
+            <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900/70">
               {categories.length} categories
             </span>
           </div>
 
-          <table className="w-full text-sm text-zinc-900">
-            <thead>
-              <tr className="bg-[#f1e8d9] text-xs font-bold uppercase tracking-wide text-amber-900">
-                <th className="px-3 py-2 text-left">Category</th>
-                <th className="px-3 py-2 text-center">Soll</th>
-                <th className="px-3 py-2 text-center">Ist</th>
-                <th className="px-3 py-2 text-center">Remaining</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-amber-900/10">
-              {categories.map((cat) => {
-                const ist = istForCategory(cat);
-                const soll = sollByCategory[cat] ?? 0;
-                const over = soll > 0 && ist > soll;
-                const remaining = soll - ist;
-                return (
-                  <tr key={cat}>
-                    <td className="px-3 py-2">
-                      <span className="flex items-center gap-2">
-                        <CategoryIcon category={cat} iconId={categoryIcons[cat]} />
-                        {cat}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-center font-semibold tabular-nums text-zinc-900">
+          <div className="grid grid-cols-[minmax(9.5rem,2fr)_repeat(3,minmax(6.5rem,1fr))] items-center border-b border-amber-900/15 bg-[#f1e8d9] px-5 py-2.5 text-[10px] font-bold uppercase tracking-wide text-amber-900/75 sm:px-6">
+            <span>Category</span>
+            <span className="text-right">Budget</span>
+            <span className="text-right">Spent</span>
+            <span className="text-right">Remaining</span>
+          </div>
+
+          <div>
+            {categories.map((cat) => {
+              const ist = istForCategory(cat);
+              const soll = sollByCategory[cat] ?? 0;
+              const remaining = soll - ist;
+              const used = soll > 0 ? Math.round((ist / soll) * 100) : 0;
+              const barWidth = Math.max(0, Math.min(used, 100));
+              const progressColor = categoryProgressColor(cat, categoryIcons[cat]);
+
+              return (
+                <div key={cat} className="border-b border-amber-900/15 px-5 py-3 last:border-b-0 sm:px-6">
+                  <div className="grid grid-cols-[minmax(9.5rem,2fr)_repeat(3,minmax(6.5rem,1fr))] items-center gap-2">
+                    <span className="flex items-center gap-2.5 text-sm font-semibold text-zinc-900">
+                      <CategoryIcon category={cat} iconId={categoryIcons[cat]} compact />
+                      {cat}
+                    </span>
+                    <span className="text-right font-mono text-sm tabular-nums text-zinc-900">
                       {currency.format(soll)}
-                    </td>
-                    <td
-                      className={`px-3 py-2 text-center font-semibold tabular-nums ${
-                        over ? "text-red-700" : "text-amber-900"
-                      }`}
-                    >
+                    </span>
+                    <span className={`text-right font-mono text-sm tabular-nums ${remaining < 0 ? "text-red-600" : "text-emerald-700"}`}>
                       {currency.format(ist)}
-                    </td>
-                    <td
-                      className={`px-3 py-2 text-center font-semibold tabular-nums ${
-                        remaining < 0 ? "text-red-700" : "text-amber-900"
-                      }`}
-                    >
+                    </span>
+                    <span className={`text-right font-mono text-sm tabular-nums ${remaining < 0 ? "text-red-700" : "text-emerald-700"}`}>
                       {currency.format(remaining)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    </span>
+                  </div>
+
+                  <div className="mt-2 flex items-center gap-2">
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#ebe9e4]">
+                      <div
+                        className={`h-full rounded-full ${progressColor}`}
+                        style={{ width: `${barWidth}%` }}
+                      />
+                    </div>
+                    <span className="w-10 text-right text-xs tabular-nums text-amber-900/70">
+                      {used}%
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+            {categories.length === 0 && (
+              <div className="px-8 py-10 text-center text-sm text-amber-900/60">
+                No category budgets set for {MONTHS[selectedMonth]}.
+              </div>
+            )}
+          </div>
           </div>
 
           {error && (
