@@ -145,6 +145,10 @@ function sumAllMonths(row: Record<string, number> | undefined): number {
   return Object.values(row).reduce((a, b) => a + b, 0);
 }
 
+function isGhostLabel(label: string): boolean {
+  return /^Custom\s+[a-f0-9]{8}$/i.test(label.trim());
+}
+
 function buildBalances(
   prefix: "savings" | "investments",
   legacy: Record<string, string>,
@@ -156,6 +160,7 @@ function buildBalances(
   const labels: string[] = [];
   const seen = new Set<string>();
   const push = (label: string) => {
+    if (!label.trim() || isGhostLabel(label)) return;
     const lower = label.toLowerCase();
     if (seen.has(lower)) return;
     seen.add(lower);
