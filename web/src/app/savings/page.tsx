@@ -160,7 +160,7 @@ export default function SavingsPage() {
   const fundLabels: string[] = [];
   const seen = new Set<string>();
   const pushLabel = (label: string) => {
-    if (!label.trim()) return;
+    if (!label.trim() || isGhostFundLabel(label)) return;
     const key = label.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
