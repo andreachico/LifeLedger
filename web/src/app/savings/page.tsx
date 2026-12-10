@@ -34,6 +34,13 @@ function keyToLabel(entryKey: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+// Old malformed budget rows can leave orphan keys like "savings:custom-<id>".
+// If no explicit fund/type/category exists, the fallback label becomes
+// "Custom <id>"; treat those as ghosts and hide them.
+function isGhostFundLabel(label: string): boolean {
+  return /^Custom\s+[a-f0-9]{8}$/i.test(label.trim());
+}
+
 const currency = new Intl.NumberFormat("en-IE", {
   style: "currency",
   currency: "EUR",
@@ -144,11 +151,16 @@ export default function SavingsPage() {
   // no type) fall back to the label derived from the key.
   const fundOfKey = (k: string): string => {
     const t = plan[k]?.type?.trim();
-    return t ? t : keyToLabel(k);
+    if (t) return t;
+    const c = plan[k]?.category?.trim();
+    if (c) return c;
+    const fallback = keyToLabel(k);
+    return isGhostFundLabel(fallback) ? "" : fallback;
   };
   const fundLabels: string[] = [];
   const seen = new Set<string>();
   const pushLabel = (label: string) => {
+    if (!label.trim()) return;
     const key = label.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
