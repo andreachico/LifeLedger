@@ -1455,9 +1455,6 @@ export default function BudgetSheet({
       if (!hidden[section.id]?.has(row.id)) paidProgressRows.push({ id: row.id, sectionId: section.id });
     }
   }
-  for (const row of VARIABLE_KOSTEN) {
-    if (!hidden.variable?.has(row.id)) paidProgressRows.push({ id: row.id, sectionId: "variable" });
-  }
   for (const table of customTables) {
     for (const row of customRows[table.id] ?? []) paidProgressRows.push({ id: row.id, sectionId: table.id });
   }
@@ -1609,12 +1606,9 @@ export default function BudgetSheet({
               amounts={values.variable ?? {}}
               custom={customRows.variable ?? []}
               hidden={hidden.variable}
-              paid={paid.variable}
-              onTogglePaid={(rowId) => togglePaid("variable", rowId)}
               total={variableTotal}
               istByCategory={istByCategory}
               title={sectionTitle("variable")}
-              rowFilter={rowFilter}
               onAddRow={() => setModalSection("variable")}
               onDeleteRow={(rowId) => deleteRow("variable", rowId)}
               onStartEdit={(row, isBuiltin, amount) =>
@@ -2081,10 +2075,9 @@ function CostSection({ section, amounts, custom, hidden, paid, typeOptions, onAd
 }
 
 // The variable expense table keeps its original Soll / Ist layout.
-function VariableSection({ rows, amounts, custom, hidden, paid, onTogglePaid, total, istByCategory, title, onAddRow, onDeleteRow, onStartEdit, onAddType, onEditTable, onCopyNext, rowFilter }: {
-  rows: Row[]; amounts: Record<string, string>; custom: Row[]; hidden?: Set<string>; paid?: Set<string>; onTogglePaid?: (rowId: string) => void; total: number; istByCategory: Record<string, number>; title: string;
+function VariableSection({ rows, amounts, custom, hidden, total, istByCategory, title, onAddRow, onDeleteRow, onStartEdit, onAddType, onEditTable, onCopyNext }: {
+  rows: Row[]; amounts: Record<string, string>; custom: Row[]; hidden?: Set<string>; total: number; istByCategory: Record<string, number>; title: string;
   onAddRow: () => void; onDeleteRow: (rowId: string) => void; onStartEdit: (row: Row, isBuiltin: boolean, amount: string) => void; onAddType: (value: string) => void; onEditTable?: () => void; onCopyNext?: () => void;
-  rowFilter: "all" | "unpaid";
 }) {
   const builtinRows = rows.filter((row) => !hidden?.has(row.id));
   const allRows = [
@@ -2092,14 +2085,7 @@ function VariableSection({ rows, amounts, custom, hidden, paid, onTogglePaid, to
     ...custom.map((row) => ({ row, builtin: false })),
   ];
   const istFor = (category: string) => istByCategory[category.trim()] ?? 0;
-  const paidCount = allRows.filter(({ row }) => paid?.has(row.id)).length;
-  const paidTotal = allRows
-    .filter(({ row }) => paid?.has(row.id))
-    .reduce((sum, { row }) => sum + Number(amounts[row.id] || 0), 0);
-
-  const filteredRows = allRows
-    .filter(({ row }) => !hidden?.has(row.id))
-    .filter(({ row }) => rowFilter === "all" || !paid?.has(row.id));
+  const filteredRows = allRows.filter(({ row }) => !hidden?.has(row.id));
 
   return (
     <section className="mb-8 overflow-hidden rounded-2xl border border-amber-900/20 bg-white shadow-sm">
@@ -2109,39 +2095,34 @@ function VariableSection({ rows, amounts, custom, hidden, paid, onTogglePaid, to
           <div className="font-serif text-3xl leading-none tabular-nums text-zinc-900">{currency.format(total)}</div>
         </div>
         {filteredRows.length > 0 && (
-          <>
-            <div className="mt-5 h-2.5 overflow-hidden rounded-full bg-amber-900/10">
-              <div className="h-full rounded-full bg-emerald-700" style={{ width: `${(paidCount / filteredRows.length) * 100}%` }} />
-            </div>
-            <div className="mt-2 flex items-center justify-between text-sm text-amber-900/60">
-              <span>{paidCount} of {filteredRows.length} paid</span>
-              <span>{currency.format(total - paidTotal)} still to pay</span>
-            </div>
-          </>
+          <div className="mt-4 flex items-center gap-4 border-t border-amber-900/10 pt-3 text-xs font-semibold uppercase tracking-wide text-amber-900/55">
+            <span className="min-w-0 flex-1">Category</span>
+            <span className="w-28 text-center">Soll</span>
+            <span className="w-28 text-center">Ist</span>
+            <span className="w-20" aria-hidden="true" />
+          </div>
         )}
       </div>
 
       <div className="border-t border-amber-900/15">
         {filteredRows.map(({ row, builtin }) => {
-          const isPaid = paid?.has(row.id) ?? false;
+          const soll = Number(amounts[row.id] || 0);
+          const ist = istFor(row.category);
           return (
-            <div key={row.id} className="flex h-14 items-center gap-3 border-b border-amber-900/15 px-6 last:border-b-0">
-              <button
-                type="button"
-                onClick={() => onTogglePaid?.(row.id)}
-                aria-pressed={isPaid}
-                aria-label={isPaid ? `Mark ${row.category} as unpaid` : `Mark ${row.category} as paid`}
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 ${isPaid ? "border-emerald-600 bg-emerald-600 text-white" : "border-amber-900/25 text-transparent hover:text-emerald-600"}`}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
-              </button>
+            <div key={row.id} className="flex h-14 items-center gap-4 border-b border-amber-900/15 px-6 last:border-b-0">
               <div className="min-w-0 flex-1">
-                <p className={`text-sm font-medium leading-tight ${isPaid ? "text-amber-900/55" : "text-zinc-900"}`}>{row.category}</p>
+                <p className="text-sm font-medium leading-tight text-zinc-900">{row.category}</p>
               </div>
-              <div className="flex items-center gap-6">
-                <div className="text-right">
-                  <p className={`font-mono text-base tabular-nums ${isPaid ? "text-emerald-700" : "text-zinc-900"}`}>{currency.format(Number(amounts[row.id] || 0))}</p>
-                </div>
+              <div className="w-28 text-center">
+                <p className="font-mono text-base tabular-nums text-zinc-900">{currency.format(soll)}</p>
+              </div>
+              <div className="w-28 text-center">
+                <p className={`font-mono text-base tabular-nums ${ist > soll ? "text-red-600" : "text-emerald-700"}`}>{currency.format(ist)}</p>
+              </div>
+              <div className="flex items-center gap-1">
+                <button type="button" onClick={() => onStartEdit(row, builtin, amounts[row.id] ?? "")} aria-label={`Edit ${row.category}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-amber-900/55 hover:bg-amber-900/5 hover:text-amber-900">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                </button>
                 <button type="button" onClick={() => onDeleteRow(row.id)} aria-label={`Delete ${row.category}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-amber-900/55 hover:bg-red-50 hover:text-red-600">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
                 </button>
