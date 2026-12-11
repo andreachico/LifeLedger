@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   getBudgetBreakdown,
   getBudgetPlan,
+  getSavings,
   getUserDoc,
   saveUserDoc,
 } from "@/lib/api";
@@ -149,67 +150,111 @@ export default function TravelPage() {
     });
   }, [destinations, loaded, loadOk]);
 
-  // Load how much has already been paid into each trip's sinking fund from the
-  // budget sheet. A month only counts when that exact row is marked paid in the
-  // budget sheet (checkbox creates a "paid:<section>:<row>" marker). Labels come
-  // from the current month's plan so trips can be matched by city name. If the
-  // backend is unreachable we simply show 0.
+  // Load savings deposits that belong to Travel destinations. Rows generated
+  // from the Travel tab live in the Budget Sheet's Savings table; the amount in
+  // every month from the savings breakdown is already deposited for that fund.
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [breakdown, plan] = await Promise.all([
+        const [breakdown, withdrawals] = await Promise.all([
           getBudgetBreakdown(),
-          getBudgetPlan(currentMonth()),
+          getSavings(),
         ]);
 
-        const paidMonthsByKey = new Map<string, Set<string>>();
-        for (const [key, months] of Object.entries(breakdown)) {
-          if (!key.startsWith("paid:")) continue;
-          paidMonthsByKey.set(key.slice("paid:".length), new Set(Object.keys(months)));
-        }
+        const months = Array.from(
+          new Set(
+            Object.values(breakdown).flatMap((monthValues) =>
+              Object.keys(monthValues),
+            ),
+          ),
+        ).sort();
 
-        const rows: { match: string; exact?: string; total: number }[] = [];
-        for (const [key, months] of Object.entries(breakdown)) {
+        const plans = await Promise.all(
+          months.map(async (month) => [month, await getBudgetPlan(month)] as const),
+        );
+        const planByMonth = new Map(plans);
+
+        const balances = new Map<string, number>();
+
+        for (const [key, monthValues] of Object.entries(breakdown)) {
           if (
             key.startsWith("paid:") ||
             key.startsWith("hidden:") ||
             key.startsWith("table:") ||
             key.startsWith("override:") ||
             key.startsWith("meta:")
-          ) {
-            continue;
+          ) continue;
+
+          const isSavingsTravel = key.startsWith("savings:") || key.startsWith("sinking:");
+          if (!isSavingsTravel) continue;
+
+          for (const [month, amount] of Object.entries(monthValues)) {
+            if (!amount || Math.abs(amount) < 0.005) continue;
+
+            const monthPlan = planByMonth.get(month) ?? {};
+            const section = key.startsWith("savings:") ? "savings" : "sinking";
+            const rowId = key.slice(key.indexOf(":") + 1);
+            if (!monthPlan[`paid:${section}:${rowId}`]) continue;
+
+            const entry = monthPlan[key];
+            const category = entry?.category?.trim() ?? "";
+            const type = entry?.type?.trim() ?? "";
+            const travelLink = entry?.due?.startsWith("travel:")
+              ? entry.due.slice("travel:".length).trim()
+              : "";
+
+            const destinationLabel = (
+              travelLink ||
+              (category.toLowerCase() === "travel" ? "" : category) ||
+              (type.toLowerCase() === "travel" ? "" : type)
+            ).trim();
+
+            if (!destinationLabel) {
+              const id = key.slice(key.indexOf(":") + 1);
+              const fallback = id.replace(/[-_]/g, " ").trim();
+              if (!/^custom/i.test(fallback) && fallback) {
+                const normalizedFallback = fallback.toLowerCase();
+                balances.set(normalizedFallback, (balances.get(normalizedFallback) ?? 0) + amount);
+              }
+              continue;
+            }
+
+            const normalized = destinationLabel.toLowerCase();
+            balances.set(normalized, (balances.get(normalized) ?? 0) + amount);
           }
-
-          const entry = plan[key];
-          const travelLink = entry?.due?.startsWith("travel:")
-            ? entry.due.slice("travel:".length).trim()
-            : "";
-          if (!key.startsWith("sinking:") && !travelLink) continue;
-
-          const paidMonths = paidMonthsByKey.get(key);
-          if (!paidMonths || paidMonths.size === 0) continue;
-          const total = Object.entries(months).reduce(
-            (s, [month, n]) => (paidMonths.has(month) ? s + n : s),
-            0,
-          );
-
-          const label = travelLink || entry?.category || "";
-          rows.push({ match: `${key} ${label}`.toLowerCase(), exact: travelLink, total });
         }
+
+        for (const withdrawal of withdrawals) {
+          const name = withdrawal.name.trim();
+          if (!name) continue;
+          const normalized = name.toLowerCase().replace(/\s+vacation$/, "");
+          const vacationKey = `${normalized} vacation`;
+          const target = balances.has(normalized)
+            ? normalized
+            : balances.has(vacationKey)
+              ? vacationKey
+              : normalized;
+          balances.set(target, (balances.get(target) ?? 0) - withdrawal.amount);
+        }
+
+        const rows = Array.from(balances.entries()).map(([label, total]) => ({
+          match: label,
+          exact: label,
+          total: Math.max(0, total),
+        }));
         if (active) setFunds(rows);
       } catch {
         if (active) setFunds([]);
       }
     })();
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, []);
 
   // Total deposited into sinking-fund rows whose key/label mentions the city.
   const eingezahltFor = (destination: Destination) => {
     const city = destination.city.trim().toLowerCase();
+    const vacation = city ? `${city} vacation` : "";
     const country = destination.country.trim().toLowerCase();
     const exact = [destination.city.trim(), destination.country.trim()].filter(Boolean).join(", ").toLowerCase();
     if (!city && !country) return 0;
@@ -217,7 +262,14 @@ export default function TravelPage() {
     return funds
       .filter((f) => {
         if (f.exact) {
-          return f.exact.trim().toLowerCase() === exact;
+          const exactLabel = f.exact.trim().toLowerCase();
+          const destinationName = exactLabel.replace(/\s+vacation$/i, "");
+          return (
+            exactLabel === city ||
+            exactLabel === vacation ||
+            destinationName === city ||
+            exactLabel === exact
+          );
         }
         return city ? f.match.includes(city) : false;
       })
