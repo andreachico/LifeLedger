@@ -348,8 +348,11 @@ type Row = {
   category: string;
   amount: string;
   due?: string;
-  // For sinking-fund rows, persists the selected travel destination key
-  // ("travel:City, Country") when the user links the fund to a trip.
+  // For rows generated automatically from Travel destinations. These rows can
+  // have their monthly amount edited, but cannot be renamed or deleted here.
+  readOnly?: boolean;
+  // Legacy sinking-fund destination link. Kept for plan migration compatibility,
+  // but no longer exposed in the UI.
   travel?: string;
 };
 
@@ -566,6 +569,7 @@ function extractCustom(plan: BudgetPlan): CustomRows {
       amount: String(entry.amount),
       due: entry.due?.startsWith("travel:") ? "" : entry.due,
       travel: entry.due?.startsWith("travel:") ? entry.due : undefined,
+      readOnly: section === "savings" && row.startsWith("travel-"),
     });
   }
   return custom;
@@ -774,6 +778,9 @@ export default function BudgetSheet({
   // Type dropdown, so the dashboard choices match what those tabs show.
   const [savingsFunds, setSavingsFunds] = useState<string[]>([]);
   const [investmentHoldings, setInvestmentHoldings] = useState<string[]>([]);
+  const [travelDestinationOptions, setTravelDestinationOptions] = useState<
+    string[]
+  >([]);
   useEffect(() => {
     let active = true;
     Promise.all([getSavingsFunds(), getInvestmentHoldings()])
@@ -784,6 +791,31 @@ export default function BudgetSheet({
       })
       .catch(() => {
         // Ignore load failures; dropdowns still work from used types.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    getUserDoc<{ city: string; country: string }[]>("travel-destinations")
+      .then((destinations) => {
+        if (!active || !destinations) return;
+        const options = Array.from(
+          new Set(
+            destinations
+              .map((destination) => {
+                const city = destination.city.trim();
+                return city ? `${city} Vacation` : "";
+              })
+              .filter(Boolean),
+          ),
+        ).sort((a, b) => a.localeCompare(b));
+        setTravelDestinationOptions(options);
+      })
+      .catch(() => {
+        // Keep the category field as free text when destinations can't load.
       });
     return () => {
       active = false;
@@ -907,12 +939,11 @@ export default function BudgetSheet({
     for (const r of customRows[sectionId] ?? []) {
       if (r.type) used.push(r.type);
     }
-    // Savings and Investments mirror the fund/holding catalog from their tabs so
-    // the dropdown choices stay consistent across the app.
+    // Investments mirror the holdings catalog from the Investments tab.
+    // Savings types are user-managed in this table so delete actions actually
+    // remove choices instead of being re-injected from an external catalog.
     const catalog =
-      sectionId === "savings"
-        ? savingsFunds
-        : sectionId === "investments"
+      sectionId === "investments"
           ? investmentHoldings
           : [];
     return Array.from(new Set([...added, ...used, ...catalog])).sort((a, b) =>
@@ -953,6 +984,7 @@ export default function BudgetSheet({
     sectionId: string;
     rowId: string;
     isBuiltin: boolean;
+    readOnly?: boolean;
     initial: { type: string; category: string; amount: string; due: string; travel?: string };
   } | null>(null);
   // Add/rename-table modal state (null = closed).
@@ -1132,6 +1164,7 @@ export default function BudgetSheet({
       sectionId,
       rowId: row.id,
       isBuiltin,
+      readOnly: row.readOnly,
       initial: {
         type: row.type,
         category: row.category,
@@ -1490,41 +1523,6 @@ export default function BudgetSheet({
 
   const [rowFilter, setRowFilter] = useState<"all" | "unpaid">("all");
 
-  const [travelDestinations, setTravelDestinations] = useState<
-    { city: string; country: string }[]
-  >([]);
-  useEffect(() => {
-    let active = true;
-    getUserDoc<{ city: string; country: string }[]>("travel-destinations")
-      .then((destinations) => {
-        if (active && destinations) setTravelDestinations(destinations);
-      })
-      .catch(() => {
-        // The dropdown stays optional when travel plans cannot be loaded.
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  function isSinkingSection(id: string): boolean {
-    return id === "sinking" || sectionTitle(id).toLowerCase().includes("sinking fund");
-  }
-
-  const travelOptions = Array.from(
-    new Map(
-      travelDestinations
-        .map((d) => {
-          const city = d.city.trim();
-          const country = d.country.trim();
-          if (!city) return null;
-          const label = country ? `${city}, ${country}` : city;
-          return [label.toLowerCase(), label] as const;
-        })
-        .filter((item): item is readonly [string, string] => item !== null),
-    ).values(),
-  ).sort((a, b) => a.localeCompare(b));
-
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-8 px-32 py-6 lg:flex-row">
       <div className="min-w-0 flex-1">
@@ -1756,7 +1754,9 @@ export default function BudgetSheet({
               }
               onClose={() => setModalSection(null)}
               onSubmit={(data) => addRow(modalSection, data)}
-              travelOptions={isSinkingSection(modalSection) ? travelOptions : []}
+              travelDestinationOptions={
+                modalSection === "savings" ? travelDestinationOptions : []
+              }
             />
           );
         })()}
@@ -1788,9 +1788,14 @@ export default function BudgetSheet({
                   setTypeIcon(VARIABLE_CATEGORY_SECTION, name, icon)
                 }
                 initial={editing.initial}
+                readOnly={editing.readOnly}
                 onClose={() => setEditing(null)}
                 onSubmit={saveEdit}
-                travelOptions={isSinkingSection(editing.sectionId) ? travelOptions : []}
+                travelDestinationOptions={
+                  editing.sectionId === "savings"
+                    ? travelDestinationOptions
+                    : []
+                }
               />
             );
           })()}
@@ -2056,9 +2061,9 @@ function CostSection({ section, amounts, custom, hidden, paid, typeOptions, onAd
                     <button type="button" onClick={() => onStartEdit(section.id, row, builtinRows.some((item) => item.id === row.id), amounts[row.id] ?? "")} aria-label={`Edit ${row.category}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-amber-900/55 hover:bg-amber-900/5 hover:text-amber-900">
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
                     </button>
-                    <button type="button" onClick={() => onDeleteRow(section.id, row.id)} aria-label={`Delete ${row.category}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-amber-900/55 hover:bg-red-50 hover:text-red-600">
+                    {!row.readOnly && <button type="button" onClick={() => onDeleteRow(section.id, row.id)} aria-label={`Delete ${row.category}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-amber-900/55 hover:bg-red-50 hover:text-red-600">
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
-                    </button>
+                    </button>}
                   </div>
                 </div>
               </div>
@@ -2180,19 +2185,25 @@ function isoToDueDayMonth(value: string): string {
 }
 
 // Row modal.
-function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, showType, dueLabel = "Due date", dueMonth, typeOptions, onAddType, onRenameType, onDeleteType, showIcons, iconForName, onSetTypeIcon, iconSubject = "type", travelOptions = [], initial, onClose, onSubmit }: {
+function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, showType, dueLabel = "Due date", dueMonth, typeOptions, onAddType, onRenameType, onDeleteType, showIcons, iconForName, onSetTypeIcon, iconSubject = "type", travelDestinationOptions = [], readOnly = false, initial, onClose, onSubmit }: {
   title: string; submitLabel: string; sectionTitle: string; amountLabel: string; showDue: boolean; showType: boolean; dueLabel?: string; dueMonth?: string; typeOptions: string[]; onAddType: (type: string) => void;
   onRenameType?: (oldName: string, newName: string) => void; onDeleteType?: (name: string) => void; showIcons?: boolean; iconForName?: (name: string) => string; onSetTypeIcon?: (name: string, icon: string) => void; iconSubject?: "type" | "category";
-  travelOptions?: string[];
+  travelDestinationOptions?: string[];
+  readOnly?: boolean;
   initial?: { type: string; category: string; amount: string; due: string; travel?: string }; onClose: () => void; onSubmit: (data: { type: string; category: string; amount: string; due: string; travel?: string }) => void;
 }) {
   const [type, setType] = useState(initial?.type ?? "");
   const [category, setCategory] = useState(initial?.category ?? "");
   const [amount, setAmount] = useState(initial?.amount ?? "");
   const [due, setDue] = useState(initial?.due ?? "");
-  const [travel, setTravel] = useState(initial?.travel?.replace(/^travel:/, "") ?? "");
   useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); }; window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key); }, [onClose]);
-  const canSubmit = type.trim() !== "" || category.trim() !== "";
+  const isTravelType = type.trim().toLowerCase() === "travel";
+  const showTravelDestinationDropdown = !readOnly && isTravelType && travelDestinationOptions.length > 0;
+  const canSubmit =
+    readOnly ||
+    (showTravelDestinationDropdown
+      ? category.trim() !== ""
+      : type.trim() !== "" || category.trim() !== "");
   const fieldClass = "w-full rounded-xl border border-amber-900/15 bg-amber-50/40 px-3.5 py-2.5 text-sm outline-none focus:border-amber-600";
 
   return (
@@ -2205,12 +2216,13 @@ function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, show
           </div>
           <button type="button" onClick={onClose} className="h-8 w-8 text-amber-900/50">×</button>
         </div>
-        <form onSubmit={(event) => { event.preventDefault(); if (canSubmit) onSubmit({ type: type.trim(), category: category.trim(), amount: amount.trim(), due: due.trim(), travel: travel.trim() ? `travel:${travel.trim()}` : undefined }); }}>
+        <form onSubmit={(event) => { event.preventDefault(); if (canSubmit) onSubmit({ type: type.trim(), category: category.trim(), amount: amount.trim(), due: due.trim() }); }}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {showType && <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Type</span><BudgetDropdown value={type} options={typeOptions.includes(type) || !type ? typeOptions : [type, ...typeOptions]} onChange={setType} onAddNew={onAddType} onRename={onRenameType} onDelete={onDeleteType} placeholder="Select a type" addLabel="Add new type…" ariaLabel="Type"/></label>}
-            <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Category</span><input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Category name" className={fieldClass} /></label>
+            {!readOnly && showType && <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Type</span><BudgetDropdown value={type} options={typeOptions.includes(type) || !type ? typeOptions : [type, ...typeOptions]} onChange={setType} onAddNew={onAddType} onRename={onRenameType} onDelete={onDeleteType} placeholder="Select a type" addLabel="Add new type…" ariaLabel="Type"/></label>}
+            {!readOnly && !showTravelDestinationDropdown && <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Category</span><input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Category name" className={fieldClass} /></label>}
+            {!readOnly && showTravelDestinationDropdown && <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Travel destination</span><BudgetDropdown value={category} options={travelDestinationOptions.includes(category) || !category ? travelDestinationOptions : [category, ...travelDestinationOptions]} onChange={setCategory} placeholder="Select destination" ariaLabel="Travel destination" /></label>}
             <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">{amountLabel}</span><input type="number" step="0.01" min="0" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" className={fieldClass} /></label>
-            {showDue && (
+            {!readOnly && showDue && (
               dueLabel === "Due Day/Month" ? (
                 <label className="flex flex-col gap-1.5">
                   <span className="text-sm font-medium">{dueLabel}</span>
@@ -2225,22 +2237,6 @@ function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, show
                 <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">{dueLabel}</span><input value={due} onChange={(event) => setDue(event.target.value)} placeholder="dd/mm/yyyy" className={fieldClass} /></label>
               )
             )}
-            {travelOptions.length > 0 && (
-              <label className="flex flex-col gap-1.5">
-                <span className="text-sm font-medium">Travel destination</span>
-                <BudgetDropdown
-                  value={travel}
-                  options={
-                    travelOptions.includes(travel) || !travel
-                      ? travelOptions
-                      : [travel, ...travelOptions]
-                  }
-                  onChange={setTravel}
-                  placeholder="Select a destination"
-                  ariaLabel="Travel destination"
-                />
-              </label>
-            )}
           </div>
           <button type="submit" disabled={!canSubmit} className="mt-6 w-full rounded-xl bg-linear-to-r from-amber-900 to-amber-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{submitLabel}</button>
         </form>
@@ -2249,8 +2245,16 @@ function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, show
   );
 }
 
-function AddRow({ colSpan, onClick }: { colSpan: number; onClick: () => void }) { return <tr><td colSpan={colSpan} className="p-0"><button type="button" onClick={onClick} className="flex w-full items-center justify-center gap-2 border-t border-dashed border-amber-200/70 px-5 py-2.5 text-sm text-amber-900/50 hover:bg-amber-900/5"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>Add row</button></td></tr>; }
-
-function RowActions({ onEdit, onDelete, label, paid, onTogglePaid }: { onEdit: () => void; onDelete: () => void; label: string; paid?: boolean; onTogglePaid?: () => void }) {
-  return <div className="flex items-center justify-end gap-1">{onTogglePaid && <button type="button" onClick={onTogglePaid} aria-pressed={!!paid} aria-label={paid ? `Mark ${label} as unpaid` : `Mark ${label} as paid`} className={`flex h-7 w-7 items-center justify-center rounded-full border ${paid ? "border-emerald-600 bg-emerald-600 text-white" : "border-amber-900/25 text-transparent hover:text-emerald-600"}`}>✓</button>}<div className="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100"><button type="button" onClick={onEdit} aria-label={`Edit ${label}`} className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/40 hover:bg-amber-900/5">✎</button><button type="button" onClick={onDelete} aria-label={`Delete ${label}`} className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/40 hover:bg-red-50 hover:text-red-600">⌫</button></div></div>;
-}
+const travelFundId = (city: string) => {
+  const slug = city
+    .trim()
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "destination";
+  let hash = 0;
+  for (let i = 0; i < city.length; i++) {
+    hash = ((hash << 5) - hash + city.charCodeAt(i)) | 0;
+  }
+  return `travel-${slug}-${Math.abs(hash).toString(36)}`;
+};
