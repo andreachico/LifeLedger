@@ -50,7 +50,7 @@ export default function LoginPage() {
       }
       // A full navigation so the middleware and server components re-run with
       // the freshly set session cookie.
-      router.replace("/");
+      router.replace("/overview");
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
