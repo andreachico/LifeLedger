@@ -202,6 +202,7 @@ export default function Sidebar() {
       <nav className="flex flex-col gap-5">
         <Link
           href="/overview"
+          prefetch={true}
           aria-current={pathname === "/overview" ? "page" : undefined}
           className={navClass(pathname === "/overview")}
         >
@@ -225,6 +226,7 @@ export default function Sidebar() {
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={true}
                   aria-current={active ? "page" : undefined}
                   className={navClass(active)}
                 >

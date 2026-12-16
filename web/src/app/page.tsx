@@ -1,8 +1,7 @@
 import { redirect } from "next/navigation";
 
-// The Variable Expense view now lives at its own named route (/variable-expense).
-// "/" is still the login redirect and middleware landing target, so send it on
-// to the canonical route rather than duplicating the dashboard here.
+// "Dashboard" is the default workspace route whenever the app is opened or a
+// logged-in user lands on the root URL.
 export default function Home() {
-  redirect("/variable-expense");
+  redirect("/overview");
 }

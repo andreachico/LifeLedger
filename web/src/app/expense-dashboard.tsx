@@ -233,6 +233,7 @@ export default function ExpenseDashboard({
   const [showAddModal, setShowAddModal] = useState(false);
   const [error, setError] = useState<string | null>(initialError ?? null);
   const [expensePage, setExpensePage] = useState(1);
+  const [dateSort, setDateSort] = useState<"desc" | "asc">("desc");
   const filterRef = useRef<HTMLDivElement>(null);
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth());
@@ -325,6 +326,7 @@ export default function ExpenseDashboard({
   function selectPeriod(month: number, year: number) {
     setSelectedMonth(month);
     setSelectedYear(year);
+    setExpensePage(1);
     setForm((prev) => ({ ...prev, date: `${monthKey(year, month)}-01` }));
   }
 
@@ -350,6 +352,7 @@ export default function ExpenseDashboard({
         date: form.date,
       });
       setExpenses((prev) => [...prev, created]);
+      setExpensePage(1);
       setForm({ ...emptyForm, date: form.date }); // keep the date for quick entry
       setShowAddModal(false);
       setError(null);
@@ -392,36 +395,43 @@ export default function ExpenseDashboard({
   const percentUsed =
     monthlyBudget > 0 ? Math.round((total / monthlyBudget) * 100) : 0;
 
-  const recentExpenseCategories = useMemo(() => {
-    const set = new Set<string>();
+  const recentExpenseCategories = (() => {
+    const names = new Set<string>();
     for (const e of visibleExpenses) {
       const name = e.category.trim();
-      if (name) set.add(name);
+      if (name) names.add(name);
     }
-    return [...set].sort((a, b) => a.localeCompare(b));
-  }, [visibleExpenses]);
+    return [...names].sort((a, b) => a.localeCompare(b));
+  })();
 
   // Rows actually rendered: the month's expenses narrowed by the search box.
   const query = search.trim().toLowerCase();
   const hasActiveFilters = Boolean(filterCategory || filterDate || query);
-  const shownExpenses = visibleExpenses.filter((e) => {
-    if (filterCategory && e.category !== filterCategory) return false;
-    if (filterDate && e.date !== filterDate) return false;
-    if (!query) return true;
-    return (
-      e.description.toLowerCase().includes(query) ||
-      e.category.toLowerCase().includes(query)
-    );
-  });
+  const shownExpenses = visibleExpenses
+    .filter((e) => {
+      if (filterCategory && e.category !== filterCategory) return false;
+      if (filterDate && e.date !== filterDate) return false;
+      if (!query) return true;
+      return (
+        e.description.toLowerCase().includes(query) ||
+        e.category.toLowerCase().includes(query)
+      );
+    })
+    .sort((a, b) => {
+      const dateOrder = dateSort === "desc"
+        ? b.date.localeCompare(a.date)
+        : a.date.localeCompare(b.date);
+      return dateOrder !== 0
+        ? dateOrder
+        : dateSort === "desc"
+          ? b.id - a.id
+          : a.id - b.id;
+    });
 
   const totalPages = Math.max(
     1,
     Math.ceil(shownExpenses.length / EXPENSES_PER_PAGE),
   );
-
-  useEffect(() => {
-    setExpensePage(1);
-  }, [selectedMonth, selectedYear, query, filterCategory, filterDate]);
 
   // Close the compact filter popover on outside click or Escape.
   useEffect(() => {
@@ -448,11 +458,8 @@ export default function ExpenseDashboard({
     };
   }, [filterOpen]);
 
-  useEffect(() => {
-    if (expensePage > totalPages) setExpensePage(totalPages);
-  }, [expensePage, totalPages]);
-
-  const pageStart = (expensePage - 1) * EXPENSES_PER_PAGE;
+  const effectiveExpensePage = Math.min(expensePage, totalPages);
+  const pageStart = (effectiveExpensePage - 1) * EXPENSES_PER_PAGE;
   const pagedExpenses = shownExpenses.slice(
     pageStart,
     pageStart + EXPENSES_PER_PAGE,
@@ -462,12 +469,12 @@ export default function ExpenseDashboard({
     if (totalPages <= 7) {
       return Array.from({ length: totalPages }, (_, i) => i + 1);
     }
-    if (expensePage <= 4) return [1, 2, 3, 4, 5, -1, totalPages];
-    if (expensePage >= totalPages - 3) {
+    if (effectiveExpensePage <= 4) return [1, 2, 3, 4, 5, -1, totalPages];
+    if (effectiveExpensePage >= totalPages - 3) {
       return [1, -1, totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
     }
-    return [1, -1, expensePage - 1, expensePage, expensePage + 1, -1, totalPages];
-  }, [expensePage, totalPages]);
+    return [1, -1, effectiveExpensePage - 1, effectiveExpensePage, effectiveExpensePage + 1, -1, totalPages];
+  }, [effectiveExpensePage, totalPages]);
 
   return (
     <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-10">
@@ -666,6 +673,7 @@ export default function ExpenseDashboard({
                       setFilterCategory("");
                       setFilterDate("");
                       setSearch("");
+                      setExpensePage(1);
                     }}
                     className="h-9 rounded-xl border border-amber-900/15 bg-amber-50/40 px-3 text-xs font-medium text-amber-900/70 shadow-sm transition-colors hover:border-amber-600/30 hover:bg-white"
                   >
@@ -723,7 +731,10 @@ export default function ExpenseDashboard({
                         <input
                           type="search"
                           value={search}
-                          onChange={(e) => setSearch(e.target.value)}
+                          onChange={(e) => {
+                            setSearch(e.target.value);
+                            setExpensePage(1);
+                          }}
                           placeholder="Search expenses…"
                           className="w-full rounded-xl border border-amber-900/15 bg-amber-50/40 py-2 pl-9 pr-3 text-sm text-zinc-900 shadow-sm transition-colors focus:border-amber-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-600/20"
                         />
@@ -733,7 +744,10 @@ export default function ExpenseDashboard({
                     {activeFilter === "date" && (
                       <DatePicker
                         value={filterDate}
-                        onChange={setFilterDate}
+                        onChange={(value) => {
+                          setFilterDate(value);
+                          setExpensePage(1);
+                        }}
                         placeholder="Any date"
                         defaultView={periodKey}
                       />
@@ -743,7 +757,10 @@ export default function ExpenseDashboard({
                       <BudgetDropdown
                         value={filterCategory}
                         options={recentExpenseCategories}
-                        onChange={setFilterCategory}
+                        onChange={(value) => {
+                          setFilterCategory(value);
+                          setExpensePage(1);
+                        }}
                         placeholder="All categories"
                         ariaLabel="Filter by category"
                       />
@@ -756,7 +773,38 @@ export default function ExpenseDashboard({
             <div className="flex items-center gap-4 border-b border-amber-900/10 bg-[#f1e8d9] px-5 py-2 text-xs font-bold uppercase tracking-wide text-amber-900">
               <span className="flex-1 min-w-0">Description</span>
               <span className="w-36 shrink-0">Category</span>
-              <span className="w-28 shrink-0">Date</span>
+              <span className="w-28 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDateSort((sort) => sort === "desc" ? "asc" : "desc");
+                    setExpensePage(1);
+                  }}
+                  aria-label={`Sort dates ${dateSort === "desc" ? "ascending" : "descending"}`}
+                  className="flex w-28 shrink-0 items-center justify-start gap-1.5 transition-colors hover:text-amber-700"
+                >
+                  <span>Date</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    {dateSort === "desc" ? (
+                      <>
+                        <path d="M7 4v16" />
+                        <path d="m3.5 16.5 3.5 3.5 3.5-3.5" />
+                        <path d="M12 6h8" />
+                        <path d="M12 12h5" />
+                        <path d="M12 18h2" />
+                      </>
+                    ) : (
+                      <>
+                        <path d="M7 20V4" />
+                        <path d="m3.5 7.5 3.5-3.5 3.5 3.5" />
+                        <path d="M12 18h8" />
+                        <path d="M12 12h5" />
+                        <path d="M12 6h2" />
+                      </>
+                    )}
+                  </svg>
+                </button>
+              </span>
               <span className="w-28 shrink-0 text-center">Amount</span>
               <span className="w-10 shrink-0" />
             </div>
@@ -786,7 +834,7 @@ export default function ExpenseDashboard({
                   <span className="w-28 shrink-0 text-amber-900/70 tabular-nums">
                     {formatDate(e.date)}
                   </span>
-                  <span className="w-28 shrink-0 text-center font-semibold tabular-nums">
+                  <span className="w-28 shrink-0 text-center font-mono text-base tabular-nums text-zinc-900">
                     {currency.format(e.amount)}
                   </span>
                   <span className="w-10 shrink-0 text-right">
@@ -835,8 +883,8 @@ export default function ExpenseDashboard({
               <div className="flex items-center gap-1 rounded-lg border border-amber-900/15 bg-white p-1">
                 <button
                   type="button"
-                  onClick={() => setExpensePage((p) => Math.max(1, p - 1))}
-                  disabled={expensePage === 1}
+                  onClick={() => setExpensePage(Math.max(1, effectiveExpensePage - 1))}
+                  disabled={effectiveExpensePage === 1}
                   aria-label="Previous expense page"
                   className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/60 transition-colors hover:bg-amber-900/5 disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -856,9 +904,9 @@ export default function ExpenseDashboard({
                       type="button"
                       onClick={() => setExpensePage(n)}
                       aria-label={`Go to expense page ${n}`}
-                      aria-current={expensePage === n ? "page" : undefined}
+                      aria-current={effectiveExpensePage === n ? "page" : undefined}
                       className={`flex h-7 min-w-7 items-center justify-center rounded-md px-2 text-xs font-semibold tabular-nums transition-colors ${
-                        expensePage === n
+                        effectiveExpensePage === n
                           ? "bg-amber-900 text-amber-50"
                           : "text-amber-900/70 hover:bg-amber-900/5"
                       }`}
@@ -870,8 +918,8 @@ export default function ExpenseDashboard({
 
                 <button
                   type="button"
-                  onClick={() => setExpensePage((p) => Math.min(totalPages, p + 1))}
-                  disabled={expensePage === totalPages}
+                  onClick={() => setExpensePage(Math.min(totalPages, effectiveExpensePage + 1))}
+                  disabled={effectiveExpensePage === totalPages}
                   aria-label="Next expense page"
                   className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/60 transition-colors hover:bg-amber-900/5 disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -882,7 +930,7 @@ export default function ExpenseDashboard({
               </div>
               <span>
                 Total{" "}
-                <span className="font-semibold tabular-nums text-zinc-900">
+                <span className="font-mono text-base tabular-nums text-zinc-900">
                   {currency.format(total)}
                 </span>
               </span>
