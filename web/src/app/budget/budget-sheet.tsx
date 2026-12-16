@@ -1499,7 +1499,13 @@ export default function BudgetSheet({
   const paidSoFar = paidProgressRows
     .filter((row) => paid[row.sectionId]?.has(row.id))
     .reduce((sum, row) => sum + Number(values[row.sectionId]?.[row.id] || 0), 0);
-  const stillToPay = Math.max(overallExpenses - paidSoFar, 0);
+  const billAndFundTotal = Math.max(0, overallExpenses - variableTotal);
+  const stillToPay = Math.max(billAndFundTotal - paidSoFar, 0);
+  const variableSpent = Object.values(istByCategory).reduce(
+    (sum, amount) => sum + amount,
+    0,
+  );
+  const variableBudgetLeft = variableTotal - variableSpent;
 
   // Breakdown for the "Where it went" donut: one slice per budget section.
   const whereItWent = [
@@ -1561,18 +1567,26 @@ export default function BudgetSheet({
           </div>
           <div className="mt-7 grid grid-cols-2 gap-6 border-l border-amber-900/15 pl-6 sm:mt-0">
             <div>
-              <p className="mb-2 text-xs text-amber-900/55">Paid so far</p>
+              <p className="mb-2 text-xs text-amber-900/55">Bills &amp; funds paid</p>
               <p className="font-serif text-3xl tabular-nums text-emerald-800">{currency.format(paidSoFar)}</p>
             </div>
             <div>
-              <p className="mb-2 text-xs text-amber-900/55">Still to pay</p>
+              <p className="mb-2 text-xs text-amber-900/55">Bills still to pay</p>
               <p className="font-serif text-3xl tabular-nums text-zinc-900">{currency.format(stillToPay)}</p>
+            </div>
+            <div>
+              <p className="mb-2 text-xs text-amber-900/55">Variable spent · IST</p>
+              <p className="font-serif text-3xl tabular-nums text-zinc-900">{currency.format(variableSpent)}</p>
+            </div>
+            <div>
+              <p className="mb-2 text-xs text-amber-900/55">Variable budget left</p>
+              <p className={`font-serif text-3xl tabular-nums ${variableBudgetLeft < 0 ? "text-red-700" : "text-emerald-800"}`}>{currency.format(variableBudgetLeft)}</p>
             </div>
             <div className="col-span-2">
               <div className="h-2.5 overflow-hidden rounded-full bg-amber-900/10">
                 <div className="h-full rounded-full bg-emerald-700" style={{ width: `${paidProgressRows.length ? (paidRowCount / paidProgressRows.length) * 100 : 0}%` }} />
               </div>
-              <p className="mt-2 text-xs text-amber-900/55">{paidRowCount} of {paidProgressRows.length} items paid</p>
+              <p className="mt-2 text-xs text-amber-900/55">{paidRowCount} of {paidProgressRows.length} commitments paid · {currency.format(variableSpent)} variable IST</p>
             </div>
           </div>
         </section>
@@ -2047,7 +2061,7 @@ function CostSection({ section, amounts, custom, hidden, paid, typeOptions, onAd
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
                 </button>
                 <div className="min-w-0 flex-1">
-                  <p className={`text-sm font-medium leading-tight ${isPaid ? "text-amber-900/55" : "text-zinc-900"}`}>{row.category}</p>
+                  <p className={`text-sm font-medium leading-tight ${isPaid ? "text-zinc-400 line-through decoration-zinc-400" : "text-zinc-900"}`}>{row.category}</p>
                   {section.id === "fix"
                     ? row.due && <p className="mt-1 text-xs text-amber-900/55">Due {formatDueDayMonth(row.due, dueMonth)}</p>
                     : row.type && <p className="mt-1 text-xs text-amber-900/55">{row.type}</p>}
