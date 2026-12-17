@@ -6,9 +6,11 @@ import type {
   Income,
   InvestmentSale,
   Saving,
+  BudgetPlan,
 } from "@/lib/types";
 import {
   getBudgetBreakdown,
+  getBudgetPlan,
   getDebts,
   getExpenses,
   getHabits,
@@ -146,7 +148,7 @@ function sumAllMonths(row: Record<string, number> | undefined): number {
 }
 
 function isGhostLabel(label: string): boolean {
-  return /^Custom\s+[a-f0-9]{8}$/i.test(label.trim());
+  return /^(?:custom[\s-]*)?[a-f0-9]{8}$/i.test(label.trim());
 }
 
 function buildBalances(
@@ -182,6 +184,66 @@ function buildBalances(
       return { label, balance: planned - spent };
     })
     .filter((f) => Math.abs(f.balance) > 0.005);
+}
+
+// Match the Savings tab: only paid budget deposits count, then withdrawals
+// recorded there are subtracted from each fund's running balance.
+function buildSavingsBalances(
+  catalog: string[],
+  breakdown: Record<string, Record<string, number>>,
+  plans: Record<string, BudgetPlan>,
+  withdrawals: Saving[],
+): { label: string; balance: number }[] {
+  const depositKeys = Object.keys(breakdown).filter((key) =>
+    key.startsWith("savings:"),
+  );
+  const deposits: { label: string; amount: number }[] = [];
+
+  for (const key of depositKeys) {
+    const rowId = key.slice("savings:".length);
+    for (const [month, amount] of Object.entries(breakdown[key])) {
+      if (!amount || Math.abs(amount) < 0.005) continue;
+      const plan = plans[month] ?? {};
+      if (!plan[`paid:savings:${rowId}`]) continue;
+      const entry = plan[key];
+      const fallback = keyToLabel(key, SAVINGS_LEGACY_LABELS);
+      const label = (entry?.category?.trim() || entry?.type?.trim() || fallback).trim();
+      if (label && !isGhostLabel(label)) deposits.push({ label, amount });
+    }
+  }
+
+  const activeNames = new Set<string>();
+  deposits.forEach(({ label }) => activeNames.add(label.toLowerCase()));
+  withdrawals.forEach(({ name }) => {
+    if (name.trim()) activeNames.add(name.trim().toLowerCase());
+  });
+
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  const addLabel = (label: string) => {
+    const normalized = label.trim().toLowerCase();
+    if (!normalized || isGhostLabel(label) || seen.has(normalized)) return;
+    seen.add(normalized);
+    labels.push(label.trim());
+  };
+  catalog
+    .filter((name) => activeNames.has(name.trim().toLowerCase()))
+    .forEach(addLabel);
+  deposits.forEach(({ label }) => addLabel(label));
+  withdrawals.forEach(({ name }) => addLabel(name));
+
+  return labels
+    .map((label) => {
+      const normalized = label.toLowerCase();
+      const deposited = deposits
+        .filter((deposit) => deposit.label.toLowerCase() === normalized)
+        .reduce((sum, deposit) => sum + deposit.amount, 0);
+      const withdrawn = withdrawals
+        .filter((saving) => saving.name.trim().toLowerCase() === normalized)
+        .reduce((sum, saving) => sum + saving.amount, 0);
+      return { label, balance: deposited - withdrawn };
+    })
+    .filter(({ balance }) => Math.abs(balance) > 0.005);
 }
 
 // --- Year-calendar helpers (public holidays for Berlin, derived from Easter) ---
@@ -405,6 +467,7 @@ export default async function OverviewPage() {
     income,
     expenses,
     breakdown,
+    currentBudgetPlan,
     savings,
     sales,
     debts,
@@ -421,6 +484,7 @@ export default async function OverviewPage() {
     getBudgetBreakdown().catch(
       () => ({}) as Record<string, Record<string, number>>,
     ),
+    getBudgetPlan(month).catch(() => ({}) as BudgetPlan),
     getSavings().catch(() => [] as Saving[]),
     getInvestmentSales().catch(() => [] as InvestmentSale[]),
     getDebts().catch(() => [] as Debt[]),
@@ -434,6 +498,23 @@ export default async function OverviewPage() {
     ),
   ]);
 
+  // Match the Savings tab by loading each month's paid-deposit markers.
+  const budgetMonths = Array.from(
+    new Set(
+      Object.values(breakdown).flatMap((monthValues) => Object.keys(monthValues)),
+    ),
+  );
+  const plansByMonth = Object.fromEntries(
+    await Promise.all(
+      budgetMonths.map(async (budgetMonth) => [
+        budgetMonth,
+        budgetMonth === month
+          ? currentBudgetPlan
+          : await getBudgetPlan(budgetMonth).catch(() => ({}) as BudgetPlan),
+      ] as const),
+    ),
+  );
+
   const firstName = me?.firstName?.trim() || "there";
 
   // --- Income & spending (this month) ---
@@ -444,30 +525,48 @@ export default async function OverviewPage() {
   const totalSpent = monthExpenses.reduce((s, e) => s + e.amount, 0);
 
   // Variable-cost budget limit for the month (used for "left of" + top spending).
-  const variableKeys = Object.keys(breakdown).filter((k) =>
+  const variableKeys = Object.keys(currentBudgetPlan).filter((k) =>
     k.startsWith("variable:"),
   );
   const variableLimit = variableKeys.reduce(
-    (s, k) => s + (breakdown[k][month] ?? 0),
+    (s, k) => s + (currentBudgetPlan[k].amount ?? 0),
     0,
   );
 
   // --- Budget allocation (this month) ---
   const sectionTotals = new Map<string, number>();
+  const deletedTables = new Set(
+    Object.keys(currentBudgetPlan)
+      .filter((key) => key.startsWith("hidden:table:"))
+      .map((key) => key.slice("hidden:table:".length).split(":")[0]),
+  );
+  const tableTitles = new Map<string, string>();
+  const overrideTitles = new Map<string, string>();
+  for (const [key, entry] of Object.entries(currentBudgetPlan)) {
+    if (key.startsWith("table:")) {
+      tableTitles.set(key.slice("table:".length), entry.category.trim());
+    } else if (key.startsWith("override:")) {
+      overrideTitles.set(key.slice("override:".length), entry.category.trim());
+    }
+  }
   for (const [key, mths] of Object.entries(breakdown)) {
     const amount = mths[month] ?? 0;
     if (!amount) continue;
     const section = key.split(":")[0];
-    if (section === "investments") continue; // shown separately
+    if (
+      ["investments", "table", "override", "hidden", "paid"].includes(section) ||
+      deletedTables.has(section)
+    ) continue; // Metadata markers and deleted tables are not allocations.
     sectionTotals.set(section, (sectionTotals.get(section) ?? 0) + amount);
   }
   const allocations = [...sectionTotals.entries()]
     .map(([id, amount]) => ({
       id,
-      title: sectionTitle(id),
+      title: tableTitles.get(id) || overrideTitles.get(id) || sectionTitle(id),
       color: sectionColor(id),
       amount,
     }))
+    .filter(({ title }) => !isGhostLabel(title))
     .sort((a, b) => b.amount - a.amount);
   const assigned = allocations.reduce((s, a) => s + a.amount, 0);
   const leftToAssign = totalIncome - assigned;
@@ -477,35 +576,33 @@ export default async function OverviewPage() {
   // --- Top spending: variable categories against their budget limits ---
   const spentByCategory = new Map<string, number>();
   for (const e of monthExpenses) {
-    const key = e.category.toLowerCase();
+    const key = e.category.trim().toLowerCase();
     spentByCategory.set(key, (spentByCategory.get(key) ?? 0) + e.amount);
   }
   const limitByCategory = new Map<string, { label: string; limit: number }>();
   for (const k of variableKeys) {
-    const label = keyToLabel(k, {});
-    const limit = breakdown[k][month] ?? 0;
-    if (limit <= 0) continue;
-    limitByCategory.set(label.toLowerCase(), { label, limit });
+    const label = currentBudgetPlan[k].category.trim();
+    if (!label || isGhostLabel(label)) continue;
+    const normalized = label.toLowerCase();
+    const previous = limitByCategory.get(normalized);
+    limitByCategory.set(normalized, {
+      label: previous?.label ?? label,
+      limit: (previous?.limit ?? 0) + currentBudgetPlan[k].amount,
+    });
   }
   const topSpending = [...limitByCategory.values()]
+    .filter(({ label }) => !isGhostLabel(label))
     .map(({ label, limit }) => {
       const spent = spentByCategory.get(label.toLowerCase()) ?? 0;
       return { label, spent, limit };
     })
     .sort((a, b) => b.spent - a.spent)
     .slice(0, 5);
-  // Fall back to raw top categories when no variable limits are configured.
-  const topCategories = [...spentByCategory.entries()]
-    .map(([label, spent]) => ({ label, spent }))
-    .sort((a, b) => b.spent - a.spent)
-    .slice(0, 5);
-
   // --- Savings & investment balances (all-time) ---
-  const fundBalances = buildBalances(
-    "savings",
-    SAVINGS_LEGACY_LABELS,
+  const fundBalances = buildSavingsBalances(
     savingsFunds,
     breakdown,
+    plansByMonth,
     savings,
   );
   const totalSaved = fundBalances.reduce((s, f) => s + f.balance, 0);
@@ -828,14 +925,8 @@ export default async function OverviewPage() {
                 <SpendRow key={s.label} {...s} />
               ))}
             </ul>
-          ) : topCategories.length > 0 ? (
-            <ul className="flex flex-col gap-3.5">
-              {topCategories.map((s) => (
-                <SpendRow key={s.label} label={s.label} spent={s.spent} limit={0} />
-              ))}
-            </ul>
           ) : (
-            <Empty>No expenses logged this month.</Empty>
+            <Empty>No variable-cost categories set up yet.</Empty>
           )}
         </Card>
       </section>
