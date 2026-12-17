@@ -369,20 +369,18 @@ type Section = {
 
 const FIXKOSTEN: Row[] = [];
 
-// The only built-in sections. Fixkosten and Others live here; Variable Kosten is
-// rendered separately but is also a default. Everything else is a table the user
-// creates and names themselves, persisted per-account in the backend plan.
+// Built-in sections; Variable Kosten is rendered separately. Other tables are
+// created and named by the user and persisted in the backend plan.
 const SECTIONS: Section[] = [
   { id: "fix", title: "Fixkosten", showDue: true, showType: false, rows: FIXKOSTEN },
   { id: "others", title: "Others", showDue: false, rows: [] },
   { id: "savings", title: "Savings", showDue: false, rows: [] },
 ];
 
-// The built-in tables every user starts with. Fixkosten and Others live in
-// SECTIONS above; Variable Kosten is rendered separately but is also a default.
-// These three are the only non-removable tables; any other section is a
-// user-created table saved to the backend.
+// The built-in tables every user starts with. Variable Kosten is rendered
+// separately. Only Fixkosten and Variable Kosten cannot be removed.
 const DEFAULT_SECTION_IDS = new Set(["fix", "others", "savings"]);
+const PROTECTED_TABLE_IDS = new Set(["fix", "variable"]);
 
 // Variable Kosten has its own Soll / Ist layout, kept separate from the
 // Type / Category / Budget sections above.
@@ -575,9 +573,8 @@ function extractCustom(plan: BudgetPlan): CustomRows {
   return custom;
 }
 
-// Deleted built-in rows per section. Built-in rows come from the hardcoded
-// tables, so to make their deletion stick across reloads we persist a marker
-// keyed "hidden:<section>:<row>".
+// Deleted built-in rows per section, persisted as "hidden:<section>:<row>".
+// The special section "table" records removed built-in tables per month.
 type Hidden = Record<string, Set<string>>;
 
 function extractHidden(plan: BudgetPlan): Hidden {
@@ -964,6 +961,9 @@ export default function BudgetSheet({
     name: string;
   } | null>(null);
 
+  // Fixkosten and Variable Kosten are protected; other tables can be removed.
+  const [pendingDeleteTable, setPendingDeleteTable] = useState<{ id: string; title: string } | null>(null);
+
   // Table pending a "copy to next month", confirmed via a modal (null = none).
   const [pendingCopy, setPendingCopy] = useState<{
     id: string;
@@ -1292,6 +1292,7 @@ export default function BudgetSheet({
     const belongs = (key: string) =>
       key === `table:${id}` ||
       key === `override:${id}` ||
+      key === `hidden:table:${id}` ||
       key.startsWith(`${id}:`) ||
       key.startsWith(`hidden:${id}:`) ||
       key.startsWith(`paid:${id}:`);
@@ -1316,8 +1317,13 @@ export default function BudgetSheet({
     }
   }
 
-  // Delete a custom table and everything tied to it.
+  // Delete this month's table data. A hidden marker keeps removable built-in
+  // tables from being seeded again on reload. Type options are shared across
+  // months, so leave them intact for copies of the table in other months.
   function deleteTable(id: string) {
+    if (PROTECTED_TABLE_IDS.has(id)) return;
+    const isBuiltin = SECTIONS.some((section) => section.id === id);
+    if (!isBuiltin && !customTables.some((table) => table.id === id)) return;
     setEdited(true);
     setCustomTables((prev) => prev.filter((t) => t.id !== id));
     setCustomRows((prev) => {
@@ -1330,7 +1336,18 @@ export default function BudgetSheet({
       delete next[id];
       return next;
     });
-    setTypeOptions((prev) => {
+    setHidden((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      if (isBuiltin) next.table = new Set([...(prev.table ?? []), id]);
+      return next;
+    });
+    setPaid((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setSectionOverrides((prev) => {
       const next = { ...prev };
       delete next[id];
       return next;
@@ -1459,6 +1476,9 @@ export default function BudgetSheet({
     );
 
   const variableTotal = sectionTotal("variable", VARIABLE_KOSTEN);
+  const visibleSections = SECTIONS.filter(
+    (section) => PROTECTED_TABLE_IDS.has(section.id) || !hidden.table?.has(section.id),
+  );
 
   // "Ist" (actual spending) per category for the selected month, mirroring the
   // Variable Expense page's category table. Keyed by trimmed category name.
@@ -1476,17 +1496,18 @@ export default function BudgetSheet({
   // Overall expenses = every section plus the variable costs. Rest is whatever
   // is left of the paycheck after all planned costs.
   const overallExpenses =
-    SECTIONS.reduce((total, s) => total + sectionTotal(s.id, s.rows), 0) +
+    visibleSections.reduce((total, s) => total + sectionTotal(s.id, s.rows), 0) +
     customTables.reduce((total, t) => total + sectionTotal(t.id, []), 0) +
     variableTotal;
   const paycheck = incomeTotal;
   const rest = paycheck - overallExpenses;
 
   const paidProgressRows: { id: string; sectionId: string }[] = [];
-  for (const section of SECTIONS) {
+  for (const section of visibleSections) {
     for (const row of section.rows) {
       if (!hidden[section.id]?.has(row.id)) paidProgressRows.push({ id: row.id, sectionId: section.id });
     }
+    for (const row of customRows[section.id] ?? []) paidProgressRows.push({ id: row.id, sectionId: section.id });
   }
   for (const table of customTables) {
     for (const row of customRows[table.id] ?? []) paidProgressRows.push({ id: row.id, sectionId: table.id });
@@ -1509,9 +1530,12 @@ export default function BudgetSheet({
 
   // Breakdown for the "Where it went" donut: one slice per budget section.
   const whereItWent = [
-    { category: "Fixkosten", amount: sectionTotal("fix", FIXKOSTEN) },
-    { category: "Variable Kosten", amount: variableTotal },
-    { category: "Others", amount: sectionTotal("others", []) },
+    { category: sectionTitle("fix"), amount: sectionTotal("fix", FIXKOSTEN) },
+    { category: sectionTitle("variable"), amount: variableTotal },
+    ...visibleSections.filter((section) => section.id !== "fix").map((section) => ({
+      category: sectionTitle(section.id),
+      amount: sectionTotal(section.id, section.rows),
+    })),
     ...customTables.map((t) => ({
       category: t.title,
       amount: sectionTotal(t.id, []),
@@ -1642,7 +1666,7 @@ export default function BudgetSheet({
               onCopyNext={() => requestCopy("variable")}
             />
 
-            {SECTIONS.slice(1).map((section) => (
+            {visibleSections.filter((section) => section.id !== "fix").map((section) => (
               <CostSection
                 key={section.id}
                 section={effectiveSection(section)}
@@ -1658,6 +1682,7 @@ export default function BudgetSheet({
                 onTogglePaid={togglePaid}
                 onAddType={(v) => addTypeOption(section.id, v)}
                 onEditTable={() => editBuiltin(section)}
+                onDeleteTable={() => setPendingDeleteTable({ id: section.id, title: sectionTitle(section.id) })}
                 onCopyNext={() => requestCopy(section.id)}
                 dueMonth={month}
                 rowFilter={rowFilter}
@@ -1687,7 +1712,7 @@ export default function BudgetSheet({
                 onTogglePaid={togglePaid}
                 onAddType={(v) => addTypeOption(t.id, v)}
                 onEditTable={() => setModalTable({ mode: "edit", table: t })}
-                onDeleteTable={() => deleteTable(t.id)}
+                onDeleteTable={() => setPendingDeleteTable(t)}
                 onCopyNext={() => requestCopy(t.id)}
                 dueMonth={month}
                 rowFilter={rowFilter}
@@ -1729,7 +1754,7 @@ export default function BudgetSheet({
         <div className="mb-5 flex items-end justify-between border-t border-amber-900/20 pt-7">
           <p className="text-base text-zinc-900">
             <span className="font-semibold">Budget tables</span>
-            <span className="ml-2 text-amber-900/55">{SECTIONS.length + customTables.length + 1}</span>
+            <span className="ml-2 text-amber-900/55">{visibleSections.length + customTables.length + 1}</span>
           </p>
           <div className="flex itemscenter gap-1">
             <button type="button" onClick={() => setRowFilter("all")} className={`h-9 rounded-lg px-4 text-sm font-medium ${rowFilter === "all" ? "border border-emerald-800 bg-white text-zinc-900" : "border border-amber-900/15 bg-white/60 text-amber-900/65 hover:bg-white"}`}>All rows</button>
@@ -1844,6 +1869,22 @@ export default function BudgetSheet({
       )}
 
       <ConfirmDialog
+        open={pendingDeleteTable !== null}
+        title="Delete table?"
+        message={
+          pendingDeleteTable
+            ? `“${pendingDeleteTable.title}” and all its rows will be deleted from this month. Other months will not be affected.`
+            : ""
+        }
+        confirmLabel="Delete table"
+        onConfirm={() => {
+          if (pendingDeleteTable) deleteTable(pendingDeleteTable.id);
+          setPendingDeleteTable(null);
+        }}
+        onCancel={() => setPendingDeleteTable(null)}
+      />
+
+      <ConfirmDialog
         open={pendingDeleteType !== null}
         title="Delete category?"
 
@@ -1921,10 +1962,6 @@ function TableModal({
 
   const canSubmit = title.trim() !== "";
   const fieldClass = "w-full rounded-xl border border-amber-900/15 bg-amber-50/40 px-3.5 py-2.5 text-sm text-zinc-900 shadow-sm placeholder:text-amber-900/30 focus:border-amber-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-600/20";
-
-  function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
-  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4" onClick={onClose} role="presentation">
@@ -2024,11 +2061,14 @@ function CostSection({ section, amounts, custom, hidden, paid, typeOptions, onAd
   const filteredRows = rowFilter === "unpaid" ? allRows.filter((row) => !paid?.has(row.id)) : allRows;
 
   return (
-    <section className="mb-8 overflow-hidden rounded-2xl border border-amber-900/20 bg-white shadow-sm">
+    <section className="mb-8 rounded-2xl border border-amber-900/20 bg-white shadow-sm">
       <div className="px-5 pb-4 pt-5">
         <div className="flex items-start justify-between gap-4">
           <h2 className="font-serif text-2xl font-semibold text-zinc-900">{section.title}</h2>
-          <div className="font-serif text-3xl leading-none tabular-nums text-zinc-900">{currency.format(total)}</div>
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="font-serif text-3xl leading-none tabular-nums text-zinc-900">{currency.format(total)}</div>
+            <TableMenu title={section.title} onEdit={onEditTable} onDelete={onDeleteTable} onCopyNext={onCopyNext} />
+          </div>
         </div>
         {allRows.length > 0 && (
           <>
@@ -2107,11 +2147,14 @@ function VariableSection({ rows, amounts, custom, hidden, total, istByCategory, 
   const filteredRows = allRows.filter(({ row }) => !hidden?.has(row.id));
 
   return (
-    <section className="mb-8 overflow-hidden rounded-2xl border border-amber-900/20 bg-white shadow-sm">
+    <section className="mb-8 rounded-2xl border border-amber-900/20 bg-white shadow-sm">
       <div className="px-5 pb-4 pt-5">
         <div className="flex items-start justify-between gap-4">
           <h2 className="font-serif text-2xl font-semibold text-zinc-900">{title}</h2>
-          <div className="font-serif text-3xl leading-none tabular-nums text-zinc-900">{currency.format(total)}</div>
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="font-serif text-3xl leading-none tabular-nums text-zinc-900">{currency.format(total)}</div>
+            <TableMenu title={title} onEdit={onEditTable} onCopyNext={onCopyNext} />
+          </div>
         </div>
         {filteredRows.length > 0 && (
           <div className="mt-4 flex items-center gap-4 border-t border-amber-900/10 pt-3 text-xs font-semibold uppercase tracking-wide text-amber-900/55">
