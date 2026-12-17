@@ -24,6 +24,8 @@ frontend.
 
 - 💸 **Finance** — expenses, income, savings, investments, debts, and a
   per-month budget sheet with spending-overview charts
+- 📋 **Budget tables** — rename tables or delete them for a month; Fixkosten and
+  Variable Kosten always remain available
 - ✅ **Habit tracker** — daily/weekly/weekday habits with a check-in grid,
   per-habit colors, categories, and streak tracking
 - 📅 **Year at a Glance** — a whole-year calendar seeding German/Berlin public
