@@ -7,8 +7,10 @@ package debt
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Debt is a single debt. There are two kinds:
@@ -30,6 +32,7 @@ type Debt struct {
 	TermMonths  int     `json:"termMonths"`  // number of installments, e.g. 36
 	StartMonth  string  `json:"startMonth"`  // "YYYY-MM" of the first installment
 	PaidMonths  int     `json:"paidMonths"`  // installments already paid (from start)
+	DueDay      int     `json:"dueDay"`      // day of month deducted; 0 means unspecified
 }
 
 // Debt kinds.
@@ -72,6 +75,14 @@ func (d Debt) Validate() error {
 	}
 	if !monthPattern.MatchString(d.StartMonth) {
 		return errors.New("start month must be in YYYY-MM format")
+	}
+	if d.DueDay < 0 || d.DueDay > 31 {
+		return errors.New("due day must be between 1 and 31, or 0 if unspecified")
+	}
+	if d.Kind == KindOneTime && d.DueDay > 0 {
+		if _, err := time.Parse("2006-01-02", fmt.Sprintf("%s-%02d", d.StartMonth, d.DueDay)); err != nil {
+			return errors.New("due day is not valid for the due month")
+		}
 	}
 	if d.PaidMonths < 0 || d.PaidMonths > d.TermMonths {
 		return errors.New("paid months must be between zero and the term length")

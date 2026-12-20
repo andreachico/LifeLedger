@@ -83,13 +83,21 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	var item Debt
-	if err := json.NewDecoder(r.Body).Decode(&item); err != nil {
+	var body struct {
+		Debt
+		DueDay *int `json:"dueDay"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
 	// The kind is immutable; carry it over from the stored record so a one-time
 	// debt stays one-time (and gets its derived fields) regardless of the body.
+	item := body.Debt
+	item.DueDay = current.DueDay
+	if body.DueDay != nil {
+		item.DueDay = *body.DueDay
+	}
 	item.Kind = current.Kind
 	item.Normalize()
 	if err := item.Validate(); err != nil {
