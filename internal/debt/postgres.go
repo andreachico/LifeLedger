@@ -26,6 +26,18 @@ func NewPostgresStore(ctx context.Context, connString string) (*PostgresStore, e
 		pool.Close()
 		return nil, fmt.Errorf("pinging postgres: %w", err)
 	}
+	// schema.sql is only applied to new volumes; upgrade existing databases too.
+	var hasDueDay bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'debts'::regclass AND attname = 'due_day' AND NOT attisdropped)`).Scan(&hasDueDay); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("checking debt due day: %w", err)
+	}
+	if !hasDueDay {
+		if _, err := pool.Exec(ctx, `ALTER TABLE debts ADD COLUMN IF NOT EXISTS due_day INTEGER NOT NULL DEFAULT 0 CHECK (due_day BETWEEN 0 AND 31)`); err != nil {
+			pool.Close()
+			return nil, fmt.Errorf("adding debt due day: %w", err)
+		}
+	}
 	return &PostgresStore{pool: pool}, nil
 }
 
@@ -35,7 +47,7 @@ func (s *PostgresStore) Close() { s.pool.Close() }
 // List returns all of the caller's installment plans, ordered by ID.
 func (s *PostgresStore) List(ctx context.Context) ([]Debt, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, kind, name, total_amount, monthly_rate, term_months, start_month, paid_months
+		`SELECT id, kind, name, total_amount, monthly_rate, term_months, start_month, paid_months, due_day
 		 FROM debts WHERE user_id = $1 ORDER BY id`,
 		auth.UserID(ctx))
 	if err != nil {
@@ -47,7 +59,7 @@ func (s *PostgresStore) List(ctx context.Context) ([]Debt, error) {
 	for rows.Next() {
 		var item Debt
 		if err := rows.Scan(&item.ID, &item.Kind, &item.Name, &item.TotalAmount, &item.MonthlyRate,
-			&item.TermMonths, &item.StartMonth, &item.PaidMonths); err != nil {
+			&item.TermMonths, &item.StartMonth, &item.PaidMonths, &item.DueDay); err != nil {
 			return nil, fmt.Errorf("scanning debts: %w", err)
 		}
 		list = append(list, item)
@@ -59,11 +71,11 @@ func (s *PostgresStore) List(ctx context.Context) ([]Debt, error) {
 func (s *PostgresStore) Get(ctx context.Context, id int) (Debt, error) {
 	var item Debt
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, kind, name, total_amount, monthly_rate, term_months, start_month, paid_months
+		`SELECT id, kind, name, total_amount, monthly_rate, term_months, start_month, paid_months, due_day
 		 FROM debts WHERE id = $1 AND user_id = $2`,
 		id, auth.UserID(ctx),
 	).Scan(&item.ID, &item.Kind, &item.Name, &item.TotalAmount, &item.MonthlyRate,
-		&item.TermMonths, &item.StartMonth, &item.PaidMonths)
+		&item.TermMonths, &item.StartMonth, &item.PaidMonths, &item.DueDay)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Debt{}, ErrNotFound
@@ -76,11 +88,11 @@ func (s *PostgresStore) Get(ctx context.Context, id int) (Debt, error) {
 // Create inserts a new plan owned by the caller and returns it with its new ID.
 func (s *PostgresStore) Create(ctx context.Context, item Debt) (Debt, error) {
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO debts (kind, name, total_amount, monthly_rate, term_months, start_month, paid_months, user_id)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		`INSERT INTO debts (kind, name, total_amount, monthly_rate, term_months, start_month, paid_months, due_day, user_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		 RETURNING id`,
 		item.Kind, item.Name, item.TotalAmount, item.MonthlyRate, item.TermMonths,
-		item.StartMonth, item.PaidMonths, auth.UserID(ctx),
+		item.StartMonth, item.PaidMonths, item.DueDay, auth.UserID(ctx),
 	).Scan(&item.ID)
 	if err != nil {
 		return Debt{}, fmt.Errorf("inserting debt: %w", err)
@@ -95,13 +107,13 @@ func (s *PostgresStore) Update(ctx context.Context, id int, d Debt) (Debt, error
 	var item Debt
 	err := s.pool.QueryRow(ctx,
 		`UPDATE debts
-		 SET name = $1, total_amount = $2, monthly_rate = $3, term_months = $4, start_month = $5,
+		 SET name = $1, total_amount = $2, monthly_rate = $3, term_months = $4, start_month = $5, due_day = $6,
 		     paid_months = LEAST(paid_months, $4)
-		 WHERE id = $6 AND user_id = $7
-		 RETURNING id, kind, name, total_amount, monthly_rate, term_months, start_month, paid_months`,
-		d.Name, d.TotalAmount, d.MonthlyRate, d.TermMonths, d.StartMonth, id, auth.UserID(ctx),
+		 WHERE id = $7 AND user_id = $8
+		 RETURNING id, kind, name, total_amount, monthly_rate, term_months, start_month, paid_months, due_day`,
+		d.Name, d.TotalAmount, d.MonthlyRate, d.TermMonths, d.StartMonth, d.DueDay, id, auth.UserID(ctx),
 	).Scan(&item.ID, &item.Kind, &item.Name, &item.TotalAmount, &item.MonthlyRate,
-		&item.TermMonths, &item.StartMonth, &item.PaidMonths)
+		&item.TermMonths, &item.StartMonth, &item.PaidMonths, &item.DueDay)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Debt{}, ErrNotFound
@@ -116,10 +128,10 @@ func (s *PostgresStore) UpdatePaid(ctx context.Context, id, paidMonths int) (Deb
 	var item Debt
 	err := s.pool.QueryRow(ctx,
 		`UPDATE debts SET paid_months = $1 WHERE id = $2 AND user_id = $3
-		 RETURNING id, kind, name, total_amount, monthly_rate, term_months, start_month, paid_months`,
+		 RETURNING id, kind, name, total_amount, monthly_rate, term_months, start_month, paid_months, due_day`,
 		paidMonths, id, auth.UserID(ctx),
 	).Scan(&item.ID, &item.Kind, &item.Name, &item.TotalAmount, &item.MonthlyRate,
-		&item.TermMonths, &item.StartMonth, &item.PaidMonths)
+		&item.TermMonths, &item.StartMonth, &item.PaidMonths, &item.DueDay)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Debt{}, ErrNotFound

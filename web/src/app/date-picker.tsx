@@ -75,6 +75,7 @@ export default function DatePicker({
   placeholder = "Select date",
   monthOnly = false,
   defaultView,
+  ariaLabel,
 }: {
   value: string;
   min?: string;
@@ -86,6 +87,7 @@ export default function DatePicker({
   // "YYYY-MM" to open the calendar on when there's no value yet (falls back to
   // the current month). Lets callers seed the view, e.g. a trip's travel month.
   defaultView?: string;
+  ariaLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState(() =>
@@ -152,6 +154,7 @@ export default function DatePicker({
     <div className="relative" ref={ref}>
       <button
         type="button"
+        aria-label={ariaLabel}
         onClick={() => setOpen((o) => !o)}
         className={`${fieldClass} flex items-center justify-between gap-2 text-left`}
       >

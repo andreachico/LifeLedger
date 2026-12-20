@@ -92,6 +92,7 @@ func (s *MemoryStore) Update(ctx context.Context, id int, d Debt) (Debt, error) 
 	item.MonthlyRate = d.MonthlyRate
 	item.TermMonths = d.TermMonths
 	item.StartMonth = d.StartMonth
+	item.DueDay = d.DueDay
 	if item.PaidMonths > item.TermMonths {
 		item.PaidMonths = item.TermMonths
 	}

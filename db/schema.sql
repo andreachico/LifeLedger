@@ -102,7 +102,8 @@ CREATE TABLE IF NOT EXISTS debts (
     monthly_rate DOUBLE PRECISION NOT NULL CHECK (monthly_rate > 0),
     term_months  INTEGER NOT NULL CHECK (term_months > 0),
     start_month  TEXT NOT NULL,
-    paid_months  INTEGER NOT NULL DEFAULT 0 CHECK (paid_months >= 0)
+    paid_months  INTEGER NOT NULL DEFAULT 0 CHECK (paid_months >= 0),
+    due_day      INTEGER NOT NULL DEFAULT 0 CHECK (due_day BETWEEN 0 AND 31)
 );
 CREATE INDEX IF NOT EXISTS debts_user_idx ON debts (user_id);
 
