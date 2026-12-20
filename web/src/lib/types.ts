@@ -103,6 +103,7 @@ export interface Debt {
   termMonths: number;
   startMonth: string; // "YYYY-MM"
   paidMonths: number;
+  dueDay: number; // 1–31, or 0 when not specified
 }
 
 // Creating an installment plan (Ratenzahlung): a total paid off over a term.
@@ -113,6 +114,7 @@ export interface NewInstallment {
   monthlyRate: number;
   termMonths: number;
   startMonth: string;
+  dueDay?: number;
 }
 
 // Creating a one-time debt: a single payment of the full amount, due in a month.
@@ -121,6 +123,7 @@ export interface NewOneTimeDebt {
   name: string;
   totalAmount: number;
   startMonth: string;
+  dueDay?: number;
 }
 
 export type NewDebt = NewInstallment | NewOneTimeDebt;

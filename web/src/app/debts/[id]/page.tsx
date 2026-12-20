@@ -13,6 +13,7 @@ import type { Debt } from "@/lib/types";
 import {
   addMonths,
   buildSchedule,
+  installmentDueLabel,
   monthLabel,
   remainingBalance,
 } from "../schedule";
@@ -73,7 +74,7 @@ export default function DebtDetailPage() {
 
   function exportCsv() {
     if (!debt) return;
-    const header = "Installment,Month,Amount,Projected balance,Status";
+    const header = "Installment,Month,Amount,Left to pay,Status";
     const lines = schedule.map(
       (r) =>
         `${r.installment},${r.monthName} ${r.year},${r.monthlyRate.toFixed(
@@ -112,7 +113,8 @@ export default function DebtDetailPage() {
   }
 
   const left = remainingBalance(debt);
-  const paidTotal = debt.totalAmount - left;
+  const scheduledTotal = debt.monthlyRate * debt.termMonths;
+  const paidTotal = debt.monthlyRate * debt.paidMonths;
   const pct =
     debt.termMonths > 0
       ? Math.round((debt.paidMonths / debt.termMonths) * 100)
@@ -199,7 +201,7 @@ export default function DebtDetailPage() {
                 <polyline points="22 4 12 14.01 9 11.01" />
               </svg>
               {currency.format(paidTotal)} paid of{" "}
-              {currency.format(debt.totalAmount)}
+              {currency.format(scheduledTotal)} scheduled
             </div>
 
             {/* Segmented progress bar. */}
@@ -246,7 +248,7 @@ export default function DebtDetailPage() {
                   {currency.format(nextRow.monthlyRate)}
                 </div>
                 <div className="text-sm text-amber-900/70">
-                  {nextRow.monthName} {nextRow.year}
+                  {installmentDueLabel(nextRow.month, debt.dueDay)}
                 </div>
                 <div className="mt-1 text-xs text-amber-900/50">
                   {remainingPayments} payment
@@ -272,6 +274,11 @@ export default function DebtDetailPage() {
           />
           <Stat label="Final installment" value={monthLabel(lastMonth)} />
         </div>
+        {Math.abs(debt.totalAmount - scheduledTotal) >= 0.01 && (
+          <p className="mt-4 text-xs text-amber-900/65">
+            The original amount differs from the total of the scheduled installments. Remaining balance uses the monthly rate and unpaid installments.
+          </p>
+        )}
       </section>
 
       {/* ---------- Payment schedule ---------- */}
@@ -338,7 +345,7 @@ export default function DebtDetailPage() {
                 <th className="py-3 pl-4 pr-4 font-medium">Installment</th>
                 <th className="px-4 py-3 text-right font-medium">Amount</th>
                 <th className="px-4 py-3 text-right font-medium">
-                  Projected balance
+                  Left to pay
                 </th>
                 <th className="py-3 pl-4 pr-4 text-right font-medium">Status</th>
               </tr>
@@ -464,8 +471,8 @@ export default function DebtDetailPage() {
         </div>
 
         <p className="mt-5 border-t border-amber-900/10 pt-4 text-xs text-amber-900/50">
-          Balances show the amount remaining after each scheduled installment.
-          Only installments marked paid count toward your paid-to-date total.
+          Balances decrease only when installments are marked paid. Marking an
+          installment paid also marks all earlier installments paid.
         </p>
       </section>
 
@@ -491,7 +498,7 @@ export default function DebtDetailPage() {
             Final installment · {monthLabel(lastMonth)}
           </div>
           <div className="text-sm text-amber-900/60">
-            {currency.format(debt.totalAmount)} repaid once all {debt.termMonths}{" "}
+            {currency.format(scheduledTotal)} repaid once all {debt.termMonths}{" "}
             payments are complete
           </div>
         </div>

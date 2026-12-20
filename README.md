@@ -26,6 +26,13 @@ frontend.
   per-month budget sheet with spending-overview charts
 - 📋 **Budget tables** — rename tables or delete them for a month; Fixkosten and
   Variable Kosten always remain available
+- 🗓️ **Debt due dates** — record an optional bank deduction day for one-time
+  payments and recurring installments. For plans, the day repeats each month;
+  the app does not infer a replacement date for shorter months or bank holidays.
+  Installment balances equal the monthly rate times unpaid installments and
+  decrease only when payments are marked paid; marking a payment paid also
+  marks all earlier installments paid. The original amount may differ from the
+  scheduled total, for example when fees apply.
 - ✅ **Habit tracker** — daily/weekly/weekday habits with a check-in grid,
   per-habit colors, categories, and streak tracking
 - 📅 **Year at a Glance** — a whole-year calendar seeding German/Berlin public
@@ -123,6 +130,8 @@ export DATABASE_URL="postgres://expense:expense@localhost:5433/expenses?sslmode=
 
 When `DATABASE_URL` is set the app uses Postgres; otherwise it falls back to the
 in-memory store. Credentials come from the environment — never hardcoded.
+On startup, the debt store adds the `due_day` column to an existing debts table
+if needed; the database role needs permission to alter that table for the upgrade.
 
 > Tip: copy `.env.example` to `.env` and the backend loads it automatically on
 > startup (via `godotenv`), so `go run .` picks up `DATABASE_URL` without any
