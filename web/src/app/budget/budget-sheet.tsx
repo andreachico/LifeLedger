@@ -747,17 +747,19 @@ export default function BudgetSheet({
     Record<string, BudgetTypeOption[]>
   >({});
   const [typeOptionsLoaded, setTypeOptionsLoaded] = useState(false);
+  const [typeOptionsError, setTypeOptionsError] = useState(false);
+  const [typeOptionsSaveError, setTypeOptionsSaveError] = useState(false);
   useEffect(() => {
     let active = true;
     getBudgetTypeOptions()
       .then((opts) => {
-        if (active) setTypeOptions(opts);
+        if (active) {
+          setTypeOptions(opts);
+          setTypeOptionsLoaded(true);
+        }
       })
       .catch(() => {
-        // Ignore load failures; the dropdowns still work from used types.
-      })
-      .finally(() => {
-        if (active) setTypeOptionsLoaded(true);
+        if (active) setTypeOptionsError(true);
       });
     return () => {
       active = false;
@@ -765,9 +767,9 @@ export default function BudgetSheet({
   }, []);
   useEffect(() => {
     if (!typeOptionsLoaded) return;
-    void saveBudgetTypeOptions(typeOptions).catch(() => {
-      // Ignore save failures; the next change retries.
-    });
+    void saveBudgetTypeOptions(typeOptions)
+      .then(() => setTypeOptionsSaveError(false))
+      .catch(() => setTypeOptionsSaveError(true));
   }, [typeOptions, typeOptionsLoaded]);
 
   // Backend fund/holding catalogs managed on the Savings and Investments tabs.
@@ -1437,7 +1439,7 @@ export default function BudgetSheet({
         title: sectionOverrides.variable?.title ?? "Variable Kosten",
         amountLabel: "Soll (€)",
         showDue: false,
-        showType: true,
+        showType: false,
       };
     }
     const s = SECTIONS.find((x) => x.id === sectionId);
@@ -1527,6 +1529,20 @@ export default function BudgetSheet({
     0,
   );
   const variableBudgetLeft = variableTotal - variableSpent;
+  const variableProgress = variableTotal > 0
+    ? Math.max(0, Math.min((variableSpent / variableTotal) * 100, 100))
+    : 0;
+  const [today, setToday] = useState<Date | null>(null);
+  useEffect(() => {
+    setToday(new Date());
+  }, []);
+  const currentMonth = today
+    ? `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`
+    : "";
+  const daysInSelectedMonth = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+  const monthProgress = today && month === currentMonth
+    ? `${daysInSelectedMonth - today.getDate()} days left · Day ${today.getDate()} of ${daysInSelectedMonth}`
+    : month < currentMonth ? "Past month" : month > currentMonth && currentMonth ? "Upcoming month" : "";
 
   // Breakdown for the "Where it went" donut: one slice per budget section.
   const whereItWent = [
@@ -1554,65 +1570,61 @@ export default function BudgetSheet({
   const [rowFilter, setRowFilter] = useState<"all" | "unpaid">("all");
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-8 px-32 py-6 lg:flex-row">
+    <main className="mx-auto flex w-full max-w-360 flex-1 flex-col gap-8 px-4 py-6 sm:px-6 lg:px-8 xl:px-10">
       <div className="min-w-0 flex-1">
-        <header className="mb-8 border-b border-amber-900/20 pb-7">
-          <div className="flex items-end justify-between gap-6">
-            <div>
-              <h1 className="font-serif text-5xl leading-none text-zinc-900">Budget Sheet</h1>
-              <p className="mt-3 text-sm text-amber-900/65">
-                Where {monthLabel(month, { month: "long", year: "numeric" })} income goes and what is already paid.
-              </p>
-            </div>
-            <div className="ml-2 flex h-9 items-center gap-1 rounded-lg border border-amber-900/15 bg-white px-1">
-              <button type="button" onClick={() => goToMonth(-1)} aria-label="Previous month" className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/60 hover:bg-amber-900/5">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg>
-              </button>
-              <span className="min-w-28 text-center text-xs font-semibold text-zinc-900">{monthLabel(month, { month: "short", year: "numeric" })}</span>
-              <button type="button" onClick={() => goToMonth(1)} aria-label="Next month" className="flex h-7 w-7 items-center justify-center rounded-md text-amber-900/60 hover:bg-amber-900/5">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6" /></svg>
-              </button>
-            </div>
-          </div>
-        </header>
-
         {initialError && (
           <div className="mb-6 rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
             {initialError}
           </div>
         )}
+        {typeOptionsSaveError && (
+          <div role="alert" className="mb-6 rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
+            Could not save category icons or type options. Make another change to retry.
+          </div>
+        )}
 
-        {/* Summary: overall planned expenses, the paycheck, and what's left. */}
-        <section className="mb-8 grid grid-cols-1 border-b border-amber-900/20 pb-8 sm:grid-cols-[1fr_360px]">
-          <div>
-            <p className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-amber-900/55">Left to assign</p>
-            <p className={`font-serif text-6xl leading-none tabular-nums ${rest < 0 ? "text-red-700" : "text-emerald-800"}`}>{currency.format(rest)}</p>
-            <p className="mt-4 text-sm text-amber-900/60">{currency.format(overallExpenses)} assigned of {currency.format(paycheck)} income</p>
-          </div>
-          <div className="mt-7 grid grid-cols-2 gap-6 border-l border-amber-900/15 pl-6 sm:mt-0">
-            <div>
-              <p className="mb-2 text-xs text-amber-900/55">Bills &amp; funds paid</p>
-              <p className="font-serif text-3xl tabular-nums text-emerald-800">{currency.format(paidSoFar)}</p>
-            </div>
-            <div>
-              <p className="mb-2 text-xs text-amber-900/55">Bills still to pay</p>
-              <p className="font-serif text-3xl tabular-nums text-zinc-900">{currency.format(stillToPay)}</p>
-            </div>
-            <div>
-              <p className="mb-2 text-xs text-amber-900/55">Variable spent · IST</p>
-              <p className="font-serif text-3xl tabular-nums text-zinc-900">{currency.format(variableSpent)}</p>
-            </div>
-            <div>
-              <p className="mb-2 text-xs text-amber-900/55">Variable budget left</p>
-              <p className={`font-serif text-3xl tabular-nums ${variableBudgetLeft < 0 ? "text-red-700" : "text-emerald-800"}`}>{currency.format(variableBudgetLeft)}</p>
-            </div>
-            <div className="col-span-2">
-              <div className="h-2.5 overflow-hidden rounded-full bg-amber-900/10">
-                <div className="h-full rounded-full bg-emerald-700" style={{ width: `${paidProgressRows.length ? (paidRowCount / paidProgressRows.length) * 100 : 0}%` }} />
+        <header className="mb-7 overflow-hidden rounded-3xl px-6 py-8 text-[#f8f3e8] sm:px-9 sm:py-10 lg:px-10" style={{ backgroundImage: "linear-gradient(180deg,rgba(255,255,255,.045) 1px,transparent 1px),radial-gradient(ellipse at 86% 0%,rgba(198,151,53,.14),transparent 42%),linear-gradient(112deg,#183f2c 0%,#173b29 58%,#24291e 100%)", backgroundSize: "100% 38px,100% 100%,100% 100%" }}>
+          <div className="flex flex-col gap-8 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-medium text-white/85 ring-1 ring-white/10">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
+                  Monthly budget
+                </div>
+                <div className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-1">
+                  <button type="button" onClick={() => goToMonth(-1)} aria-label="Previous month" className="flex h-8 w-8 items-center justify-center rounded-md text-white/80 hover:bg-white/10"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg></button>
+                  <span className="min-w-24 text-center text-xs font-semibold text-white/90">{monthLabel(month, { month: "short", year: "numeric" })}</span>
+                  <button type="button" onClick={() => goToMonth(1)} aria-label="Next month" className="flex h-8 w-8 items-center justify-center rounded-md text-white/80 hover:bg-white/10"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6" /></svg></button>
+                </div>
               </div>
-              <p className="mt-2 text-xs text-amber-900/55">{paidRowCount} of {paidProgressRows.length} commitments paid · {currency.format(variableSpent)} variable IST</p>
+              <h1 className="mt-6 font-serif text-4xl font-medium leading-none tracking-tight sm:text-5xl">Budget Sheet</h1>
+              <p className="mt-3 text-sm text-white/70">Where {monthLabel(month, { month: "long", year: "numeric" })} income goes, what&apos;s paid and what remains.</p>
+              <div className="mt-6 flex flex-wrap items-center gap-4">
+                {monthProgress && <p className="flex items-center gap-2 text-xs text-white/70"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>{monthProgress}</p>}
+              </div>
+            </div>
+            <div className="w-full max-w-md rounded-2xl border border-white/15 bg-white/10 p-6 shadow-sm backdrop-blur-sm lg:w-[min(34%,25rem)] lg:min-w-80">
+              <div className="flex items-center justify-between gap-3"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/70">Left to assign</p><span className="rounded-full bg-white/15 px-3 py-1 text-xs text-white/85">{rest < 0 ? "Over budget" : "Available"}</span></div>
+              <p className={`mt-4 font-serif text-4xl font-semibold leading-none tabular-nums sm:text-5xl ${rest < 0 ? "text-red-200" : "text-[#f8f3e8]"}`}>{currency.format(rest)}</p>
+              <p className="mt-4 text-xs text-white/70">{currency.format(overallExpenses)} assigned of {currency.format(paycheck)} income</p>
+              <p className="mt-3 text-xs text-white/65">{rest < 0 ? "More assigned than available income." : "Income not yet allocated to a budget."}</p>
             </div>
           </div>
+        </header>
+
+        <section aria-label="Budget summary" className="mb-8 grid grid-cols-1 gap-4 border-b border-amber-900/20 pb-8 md:grid-cols-2">
+          <article className="rounded-2xl border border-[#ded6c7] bg-[#fdfbf6] p-6 shadow-[0_1px_1px_rgba(54,44,28,.08),0_8px_24px_rgba(54,44,28,.04)]">
+            <div className="flex items-center justify-between gap-3"><h2 className="text-sm font-semibold text-[#202c25]">Bills &amp; funds</h2><span className="text-xs text-[#747568]">Confirmed payments</span></div>
+            <div className="mt-6 grid grid-cols-2 gap-4"><div><p className="text-xs text-[#747568]">Bills &amp; funds paid</p><p className="mt-3 font-serif text-3xl font-semibold tabular-nums text-[#367a54]">{currency.format(paidSoFar)}</p></div><div><p className="text-xs text-[#747568]">Bills still to pay</p><p className="mt-3 font-serif text-3xl font-semibold tabular-nums text-[#202c25]">{currency.format(stillToPay)}</p></div></div>
+            <div className="mt-6 h-2 overflow-hidden rounded-full bg-[#ece7dd]"><div className="h-full rounded-full bg-[#367a54]" style={{ width: `${paidProgressRows.length ? (paidRowCount / paidProgressRows.length) * 100 : 0}%` }} /></div>
+            <p className="mt-3 text-xs text-[#747568]">{paidRowCount} of {paidProgressRows.length} commitments paid · excludes variable budgets</p>
+          </article>
+          <article className="rounded-2xl border border-[#ded6c7] bg-[#fdfbf6] p-6 shadow-[0_1px_1px_rgba(54,44,28,.08),0_8px_24px_rgba(54,44,28,.04)]">
+            <div className="flex items-center justify-between gap-3"><h2 className="text-sm font-semibold text-[#202c25]">Variable costs</h2><span className="text-xs text-[#747568]">SOLL {currency.format(variableTotal)}</span></div>
+            <div className="mt-6 grid grid-cols-2 gap-4"><div><p className="text-xs text-[#747568]">Variable spent · IST</p><p className="mt-3 font-serif text-3xl font-semibold tabular-nums text-[#202c25]">{currency.format(variableSpent)}</p></div><div><p className="text-xs text-[#747568]">Variable budget left</p><p className={`mt-3 font-serif text-3xl font-semibold tabular-nums ${variableBudgetLeft < 0 ? "text-red-700" : "text-[#367a54]"}`}>{currency.format(variableBudgetLeft)}</p></div></div>
+            <div className="mt-6 h-2 overflow-hidden rounded-full bg-[#ece7dd]"><div className="h-full rounded-full bg-[#c9653d]" style={{ width: `${variableProgress}%` }} /></div>
+            <p className="mt-3 text-xs text-[#747568]">SOLL − IST = budget left · not an unpaid bill</p>
+          </article>
         </section>
 
         {/* Fixkosten first, then Variable Kosten, then the remaining sections. */}
@@ -1786,6 +1798,8 @@ export default function BudgetSheet({
                 setPendingDeleteType({ sectionId: modalSection, name })
               }
               showIcons={modalSection === "variable"}
+              iconsAvailable={typeOptionsLoaded}
+              iconsError={typeOptionsError}
               iconSubject="category"
               iconForName={(name) => iconFor(VARIABLE_CATEGORY_SECTION, name)}
               onSetTypeIcon={(name, icon) =>
@@ -1821,6 +1835,8 @@ export default function BudgetSheet({
                   setPendingDeleteType({ sectionId: editing.sectionId, name })
                 }
                 showIcons={editing.sectionId === "variable"}
+                iconsAvailable={typeOptionsLoaded}
+                iconsError={typeOptionsError}
                 iconSubject="category"
                 iconForName={(name) => iconFor(VARIABLE_CATEGORY_SECTION, name)}
                 onSetTypeIcon={(name, icon) =>
@@ -2242,9 +2258,9 @@ function isoToDueDayMonth(value: string): string {
 }
 
 // Row modal.
-function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, showType, dueLabel = "Due date", dueMonth, typeOptions, onAddType, onRenameType, onDeleteType, showIcons, iconForName, onSetTypeIcon, iconSubject = "type", travelDestinationOptions = [], readOnly = false, initial, onClose, onSubmit }: {
+function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, showType, dueLabel = "Due date", dueMonth, typeOptions, onAddType, onRenameType, onDeleteType, showIcons, iconsAvailable, iconsError, iconForName, onSetTypeIcon, iconSubject = "type", travelDestinationOptions = [], readOnly = false, initial, onClose, onSubmit }: {
   title: string; submitLabel: string; sectionTitle: string; amountLabel: string; showDue: boolean; showType: boolean; dueLabel?: string; dueMonth?: string; typeOptions: string[]; onAddType: (type: string) => void;
-  onRenameType?: (oldName: string, newName: string) => void; onDeleteType?: (name: string) => void; showIcons?: boolean; iconForName?: (name: string) => string; onSetTypeIcon?: (name: string, icon: string) => void; iconSubject?: "type" | "category";
+  onRenameType?: (oldName: string, newName: string) => void; onDeleteType?: (name: string) => void; showIcons?: boolean; iconsAvailable?: boolean; iconsError?: boolean; iconForName?: (name: string) => string; onSetTypeIcon?: (name: string, icon: string) => void; iconSubject?: "type" | "category";
   travelDestinationOptions?: string[];
   readOnly?: boolean;
   initial?: { type: string; category: string; amount: string; due: string; travel?: string }; onClose: () => void; onSubmit: (data: { type: string; category: string; amount: string; due: string; travel?: string }) => void;
@@ -2253,19 +2269,20 @@ function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, show
   const [category, setCategory] = useState(initial?.category ?? "");
   const [amount, setAmount] = useState(initial?.amount ?? "");
   const [due, setDue] = useState(initial?.due ?? "");
+  const [draftIcons, setDraftIcons] = useState<Record<string, string>>({});
   useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); }; window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key); }, [onClose]);
   const isTravelType = type.trim().toLowerCase() === "travel";
   const showTravelDestinationDropdown = !readOnly && isTravelType && travelDestinationOptions.length > 0;
   const canSubmit =
     readOnly ||
-    (showTravelDestinationDropdown
+    (showTravelDestinationDropdown || (showIcons && iconSubject === "category")
       ? category.trim() !== ""
       : type.trim() !== "" || category.trim() !== "");
   const fieldClass = "w-full rounded-xl border border-amber-900/15 bg-amber-50/40 px-3.5 py-2.5 text-sm outline-none focus:border-amber-600";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4" onClick={onClose}>
-      <div className="w-full max-w-lg rounded-2xl bg-white p-7 shadow-xl" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={`${title} · ${sectionTitle}`}>
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-7 shadow-xl" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={`${title} · ${sectionTitle}`}>
         <div className="mb-6 flex items-start justify-between">
           <div>
             <h3 className="text-2xl font-bold">{title}</h3>
@@ -2273,7 +2290,15 @@ function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, show
           </div>
           <button type="button" onClick={onClose} className="h-8 w-8 text-amber-900/50">×</button>
         </div>
-        <form onSubmit={(event) => { event.preventDefault(); if (canSubmit) onSubmit({ type: type.trim(), category: category.trim(), amount: amount.trim(), due: due.trim() }); }}>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (!canSubmit) return;
+          const iconName = (iconSubject === "category" ? category : type).trim();
+          if (showIcons && iconsAvailable && iconName && Object.hasOwn(draftIcons, iconName)) {
+            onSetTypeIcon?.(iconName, draftIcons[iconName]);
+          }
+          onSubmit({ type: type.trim(), category: category.trim(), amount: amount.trim(), due: due.trim() });
+        }}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {!readOnly && showType && <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Type</span><BudgetDropdown value={type} options={typeOptions.includes(type) || !type ? typeOptions : [type, ...typeOptions]} onChange={setType} onAddNew={onAddType} onRename={onRenameType} onDelete={onDeleteType} placeholder="Select a type" addLabel="Add new type…" ariaLabel="Type"/></label>}
             {!readOnly && !showTravelDestinationDropdown && <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Category</span><input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Category name" className={fieldClass} /></label>}
@@ -2292,6 +2317,19 @@ function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, show
                 </label>
               ) : (
                 <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">{dueLabel}</span><input value={due} onChange={(event) => setDue(event.target.value)} placeholder="dd/mm/yyyy" className={fieldClass} /></label>
+              )
+            )}
+            {showIcons && !readOnly && (
+              iconsAvailable ? (
+                <IconPicker
+                  value={(iconSubject === "category" ? category : type).trim()}
+                  iconForName={(name) => draftIcons[name] ?? iconForName?.(name) ?? ""}
+                  onSetIcon={(name, icon) => setDraftIcons((prev) => ({ ...prev, [name]: icon }))}
+                />
+              ) : (
+                <p role={iconsError ? "alert" : "status"} className="text-xs text-amber-900/70 sm:col-span-2">
+                  {iconsError ? "Could not load category icons. Reload the page to try again." : "Loading category icons…"}
+                </p>
               )
             )}
           </div>

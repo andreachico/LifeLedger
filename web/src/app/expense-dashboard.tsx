@@ -11,7 +11,8 @@ import {
 import SpendingCharts from "./spending-charts";
 import BudgetDropdown from "./budget-dropdown";
 import DatePicker from "./date-picker";
-import { CATEGORY_ICONS, CategoryGlyph, iconColor } from "./category-icons";
+import { CATEGORY_ICONS, CategoryGlyph } from "./category-icons";
+import { categoryColorFor, categoryColors } from "./category-colors";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -42,44 +43,6 @@ const VARIABLE_PREFIX = "variable:";
 // Type-options section id the budget sheet uses to store each category's chosen
 // icon (name -> icon id). Read here so the category table shows those icons.
 const VARIABLE_CATEGORY_SECTION = "variable-category";
-
-// Each category gets its own pastel badge color. Full class strings are used so
-// Tailwind's compiler can detect them.
-const CATEGORY_COLORS: Record<string, string> = {
-  Groceries: "bg-emerald-100 text-emerald-800",
-  Drogerie: "bg-sky-100 text-sky-800",
-  "Restaurant/Food Order": "bg-rose-100 text-rose-800",
-  Freizeit: "bg-violet-100 text-violet-800",
-  "Online Bestellung": "bg-amber-100 text-amber-800",
-};
-
-const categoryColor = (category: string) =>
-  CATEGORY_COLORS[category] ?? "bg-zinc-100 text-zinc-700";
-
-// The category badge mirrors the icon tile's color: when a preset icon is
-// chosen for the category, reuse that icon's background/text classes; otherwise
-// fall back to the per-category badge color.
-const categoryBadgeColor = (category: string, iconId?: string) =>
-  iconId && CATEGORY_ICONS.some((i) => i.id === iconId)
-    ? iconColor(iconId)
-    : categoryColor(category);
-
-const categoryProgressColor = (category: string, iconId?: string) => {
-  const name = category.toLowerCase();
-  if (iconId === "health" || name.includes("freizeit") || name.includes("entertain")) {
-    return "bg-[#ef3f43]";
-  }
-  if (iconId === "food" || iconId === "coffee" || name.includes("restaurant") || name.includes("wolt")) {
-    return "bg-[#e49a17]";
-  }
-  if (iconId === "pharmacy" || name.includes("drogerie") || name.includes("drug")) {
-    return "bg-[#cf6a35]";
-  }
-  if (iconId === "cart" || name.includes("grocery") || name.includes("grocer")) {
-    return "bg-[#198754]";
-  }
-  return "bg-amber-700";
-};
 
 // The form holds strings because <input> values are strings; we convert amount
 // to a number when submitting.
@@ -122,15 +85,17 @@ function CategoryIcon({
   category,
   iconId,
   compact = false,
+  color,
 }: {
   category: string;
   iconId?: string;
   compact?: boolean;
+  color: string;
 }) {
   if (iconId && CATEGORY_ICONS.some((i) => i.id === iconId)) {
     return (
       <span
-        className={`flex shrink-0 items-center justify-center rounded-lg ${compact ? "h-8 w-8" : "h-9 w-9"} ${iconColor(iconId)}`}
+        className={`flex shrink-0 items-center justify-center rounded-lg ${compact ? "h-8 w-8" : "h-9 w-9"} ${color}`}
       >
         <CategoryGlyph id={iconId} size={compact ? 16 : 18} />
       </span>
@@ -191,7 +156,7 @@ function CategoryIcon({
   }
   return (
     <span
-      className={`flex shrink-0 items-center justify-center rounded-lg ${compact ? "h-8 w-8" : "h-9 w-9"} ${categoryColor(category)}`}
+      className={`flex shrink-0 items-center justify-center rounded-lg ${compact ? "h-8 w-8" : "h-9 w-9"} ${color}`}
     >
       {glyph}
     </span>
@@ -308,6 +273,13 @@ export default function ExpenseDashboard({
     }
     return list;
   }, [variableEntries]);
+
+  // Keep each category's color independent of its selected glyph and reuse it
+  // for its budget row, transactions, badges, and progress bar.
+  const colorsByCategory = useMemo(
+    () => categoryColors([...categories, ...expenses.map((expense) => expense.category)]),
+    [categories, expenses],
+  );
 
   // Soll ("planned") per category: the sum of every Variable Kosten row that
   // shares that category in the selected month.
@@ -607,13 +579,13 @@ export default function ExpenseDashboard({
               const remaining = soll - ist;
               const used = soll > 0 ? Math.round((ist / soll) * 100) : 0;
               const barWidth = Math.max(0, Math.min(used, 100));
-              const progressColor = categoryProgressColor(cat, categoryIcons[cat]);
+              const color = categoryColorFor(colorsByCategory, cat);
 
               return (
                 <div key={cat} className="border-b border-amber-900/15 px-5 py-3 last:border-b-0 sm:px-6">
                   <div className="grid grid-cols-[minmax(9.5rem,2fr)_repeat(3,minmax(6.5rem,1fr))] items-center gap-2">
                     <span className="flex items-center gap-2.5 text-sm font-semibold text-zinc-900">
-                      <CategoryIcon category={cat} iconId={categoryIcons[cat]} compact />
+                      <CategoryIcon category={cat} iconId={categoryIcons[cat]} color={color.tile} compact />
                       {cat}
                     </span>
                     <span className="text-right font-mono text-sm tabular-nums text-zinc-900">
@@ -630,7 +602,7 @@ export default function ExpenseDashboard({
                   <div className="mt-2 flex items-center gap-2">
                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#ebe9e4]">
                       <div
-                        className={`h-full rounded-full ${progressColor}`}
+                        className={`h-full rounded-full ${color.bar}`}
                         style={{ width: `${barWidth}%` }}
                       />
                     </div>
@@ -816,17 +788,14 @@ export default function ExpenseDashboard({
                   className="flex items-center gap-4 bg-white px-5 py-3 text-sm text-zinc-900 hover:bg-amber-900/5"
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-3">
-                    <CategoryIcon category={e.category} iconId={categoryIcons[e.category]} />
+                    <CategoryIcon category={e.category} iconId={categoryIcons[e.category]} color={categoryColorFor(colorsByCategory, e.category).tile} />
                     <span className="truncate font-medium">
                       {e.description || "—"}
                     </span>
                   </span>
                   <span className="w-36 shrink-0">
                     <span
-                      className={`rounded-md px-2 py-0.5 text-xs font-medium ${categoryBadgeColor(
-                        e.category,
-                        categoryIcons[e.category],
-                      )}`}
+                      className={`rounded-md px-2 py-0.5 text-xs font-medium ${categoryColorFor(colorsByCategory, e.category).tile}`}
                     >
                       {e.category}
                     </span>

@@ -13,7 +13,7 @@ import {
   updateDebtPaid,
 } from "@/lib/api";
 import type { Debt, NewDebt } from "@/lib/types";
-import { monthLabel, monthlyDebtCommitment, monthlyDebtLeftToPay, remainingBalance } from "./schedule";
+import { debtFreeMilestone, monthLabel, monthlyDebtCommitment, monthlyDebtLeftToPay, remainingBalance } from "./schedule";
 import DatePicker from "../date-picker";
 import ConfirmDialog from "../confirm-dialog";
 
@@ -110,6 +110,14 @@ export default function DebtsPage() {
   const unpaidAmounts = items.map((item) => monthlyDebtLeftToPay(item, commitmentMonth));
   const monthlyLeftToPay = unpaidAmounts.reduce((sum, amount) => sum + amount, 0);
   const unpaidDebtCount = unpaidAmounts.filter((amount) => amount > 0).length;
+  const paidThisMonth = Math.max(monthlyCommitment - monthlyLeftToPay, 0);
+  const paidThisMonthPercent = monthlyCommitment > 0
+    ? Math.min((paidThisMonth / monthlyCommitment) * 100, 100)
+    : 0;
+  const installmentOwed = installments.reduce((sum, item) => sum + remainingBalance(item), 0);
+  const oneTimeOwed = oneTime.reduce((sum, item) => sum + remainingBalance(item), 0);
+  const installmentOwedPercent = totalOwed > 0 ? (installmentOwed / totalOwed) * 100 : 0;
+  const payoffMilestone = debtFreeMilestone(items, commitmentMonth);
 
   async function handleAddOneTime(event: React.FormEvent) {
     event.preventDefault();
@@ -201,47 +209,82 @@ export default function DebtsPage() {
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-none flex-1 flex-col px-6 py-10 lg:px-12 xl:px-16">
-      <nav className="mb-5 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-orange-700">
-        <span>Finance overview</span>
-        <span className="text-amber-900/25">/</span>
-        <span>Debts</span>
-      </nav>
+    <main className="mx-auto flex w-full max-w-360 flex-1 flex-col gap-8 px-4 py-6 sm:px-6 lg:px-8 xl:px-10">
+      <section
+        className="relative isolate overflow-hidden rounded-[1.75rem] px-6 py-8 text-[#f8f3e8] shadow-sm sm:px-9 sm:py-9 lg:px-11 lg:py-10"
+        style={{
+          backgroundImage:
+            "linear-gradient(180deg,rgba(255,255,255,.045) 1px,transparent 1px),radial-gradient(ellipse at 86% 0%,rgba(198,151,53,.14),transparent 42%),linear-gradient(112deg,#183f2c 0%,#173b29 58%,#24291e 100%)",
+          backgroundSize: "100% 38px,100% 100%,100% 100%",
+        }}
+      >
+        <div className="relative flex flex-col gap-8 lg:flex-row lg:items-center lg:justify-between">
+          <div className="max-w-xl">
+            <div className="mb-5 inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-medium text-white/85 ring-1 ring-white/10">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6M9 9h.01M15 9h.01" /></svg>
+              Debt tracker
+            </div>
+            <h1 className="font-serif text-4xl font-medium leading-none tracking-tight sm:text-5xl">Debts</h1>
+            <p className="mt-4 text-sm text-white/70">What you still owe, and what&apos;s due this month.</p>
+            <div className="mt-7 flex flex-wrap gap-2.5">
+              <button type="button" onClick={() => setPlanDialogOpen(true)} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#c9663e] px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#d5744b]">
+                <span className="text-xl leading-none">+</span> Installment plan
+              </button>
+              <button type="button" onClick={() => setOneDialogOpen(true)} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#f5efe2] px-4 text-xs font-semibold text-[#263228] shadow-sm transition-colors hover:bg-white">
+                <span className="text-xl leading-none">+</span> One-time debt
+              </button>
+            </div>
+          </div>
 
-      <header className="mb-8 flex items-end justify-between gap-4">
-        <div>
-          <h1 className="font-serif text-5xl leading-none text-[#2c2420]">Debts</h1>
-          <p className="mt-3 text-sm text-amber-900/65">One-time debts and installment plans. The total is the sum of both.</p>
-        </div>
-        <div className="flex gap-2">
-          <button type="button" onClick={() => setOneDialogOpen(true)} className="inline-flex h-10 items-center gap-2 rounded-lg border border-amber-900/15 bg-white px-4 text-sm font-semibold text-zinc-800 shadow-sm hover:bg-amber-50">
-            <span className="text-xl leading-none">+</span> One-time debt
-          </button>
-          <button type="button" onClick={() => setPlanDialogOpen(true)} className="inline-flex h-10 items-center gap-2 rounded-lg bg-emerald-800 px-4 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700">
-            <span className="text-xl leading-none">+</span> Installment plan
-          </button>
-        </div>
-      </header>
-
-      <section className="mb-12 grid border-y border-amber-900/25 py-8 sm:grid-cols-2">
-        <div>
-          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-amber-900/55">Total still owed</p>
-          <p className="font-serif text-6xl leading-none text-orange-700 tabular-nums">{currency.format(totalOwed)}</p>
-          <p className="mt-4 text-sm text-amber-900/60">{oneTime.length} one-time · {installments.length} installment {installments.length === 1 ? "plan" : "plans"}</p>
-        </div>
-        <div className="mt-8 border-l border-orange-700/70 pl-6 sm:mt-0">
-          <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-orange-700">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-            Monthly commitment
-          </p>
-          <p className="font-serif text-4xl leading-none tabular-nums">{currency.format(monthlyCommitment)}</p>
-          <p className="mt-3 text-sm text-amber-900/60">{monthLabel(commitmentMonth)} · {monthlyDebtCount} {monthlyDebtCount === 1 ? "debt" : "debts"} scheduled, including paid</p>
-          <div className="mt-6 border-t border-amber-900/15 pt-5">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-orange-700">Left to pay this month</p>
-            <p className="font-serif text-4xl leading-none tabular-nums">{currency.format(monthlyLeftToPay)}</p>
-            <p className="mt-3 text-sm text-amber-900/60">{monthLabel(commitmentMonth)} · {unpaidDebtCount} unpaid {unpaidDebtCount === 1 ? "debt" : "debts"}</p>
+          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-white/10 p-5 shadow-sm backdrop-blur-sm sm:p-6 lg:w-[min(34%,25rem)] lg:min-w-80">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-sm font-medium text-white/90">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                {monthLabel(commitmentMonth)}
+              </div>
+              <span className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-medium text-white/80">{unpaidDebtCount} unpaid</span>
+            </div>
+            <p className="mt-5 border-t border-white/10 pt-4 text-xs text-white/65">Left to pay this month</p>
+            <p className="mt-1 font-serif text-3xl leading-tight tabular-nums sm:text-4xl">{currency.format(monthlyLeftToPay)}</p>
+            <div className="mt-4 h-2 overflow-hidden rounded-full bg-white/20">
+              <div className="h-full rounded-full bg-[#d6a331] transition-[width]" style={{ width: `${paidThisMonthPercent}%` }} />
+            </div>
+            <p className="mt-2.5 text-xs text-white/60">{currency.format(paidThisMonth)} paid of {currency.format(monthlyCommitment)} due</p>
           </div>
         </div>
+      </section>
+
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <article className="rounded-2xl border border-[#ded6c7] bg-[#fdfbf6] p-6 shadow-[0_1px_1px_rgba(54,44,28,.08),0_8px_24px_rgba(54,44,28,.04)] sm:p-7">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#747568]">Total still owed</p>
+          <p className="mt-3 font-serif text-3xl font-semibold leading-none tabular-nums text-[#c9653d] sm:text-4xl">{currency.format(totalOwed)}</p>
+          <div className="mt-6 flex h-1.5 overflow-hidden rounded-full bg-[#e8e1d5]">
+            <div className="h-full bg-[#c9653d]" style={{ width: `${installmentOwedPercent}%` }} />
+            <div className="h-full bg-[#d5a12f]" style={{ width: `${totalOwed > 0 ? 100 - installmentOwedPercent : 0}%` }} />
+          </div>
+          <div className="mt-4 flex flex-col gap-2 text-xs text-[#747568]">
+            <div className="flex items-center justify-between gap-3"><span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-[#c9653d]" />{installments.length} installment {installments.length === 1 ? "plan" : "plans"}</span><span className="tabular-nums">{currency.format(installmentOwed)}</span></div>
+            <div className="flex items-center justify-between gap-3"><span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-[#d5a12f]" />{oneTime.length} one-time</span><span className="tabular-nums">{currency.format(oneTimeOwed)}</span></div>
+          </div>
+        </article>
+
+        <article className="rounded-2xl border border-[#ded6c7] bg-[#fdfbf6] p-6 shadow-[0_1px_1px_rgba(54,44,28,.08),0_8px_24px_rgba(54,44,28,.04)] sm:p-7">
+          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#747568]">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7h-9M14 3l-4 4 4 4M4 17h9M10 13l4 4-4 4" /></svg>
+            Monthly commitment
+          </p>
+          <p className="mt-3 font-serif text-3xl font-semibold leading-none tabular-nums text-[#202c25] sm:text-4xl">{currency.format(monthlyCommitment)}</p>
+          <p className="mt-6 max-w-sm text-xs leading-5 text-[#747568]">Scheduled debt payments in {monthLabel(commitmentMonth)}, across {monthlyDebtCount} {monthlyDebtCount === 1 ? "debt" : "debts"}.</p>
+        </article>
+
+        <article className="rounded-2xl border border-[#ded6c7] bg-[#fdfbf6] p-6 shadow-[0_1px_1px_rgba(54,44,28,.08),0_8px_24px_rgba(54,44,28,.04)] sm:p-7">
+          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#747568]">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 21V5a2 2 0 0 1 2-2h12v13H6a2 2 0 0 0-2 2m0 3a2 2 0 0 1 2-2h12"/><path d="m9 9 2 2 4-4"/></svg>
+            Debt-free by
+          </p>
+          <p className="mt-3 font-serif text-3xl font-semibold leading-none text-[#367a54] sm:text-4xl">{payoffMilestone ? monthLabel(payoffMilestone.month) : "You are debt-free"}</p>
+          <p className="mt-6 text-xs leading-5 text-[#747568]">{payoffMilestone ? `Last scheduled payment: ${payoffMilestone.name}` : "No outstanding debts remain."}</p>
+        </article>
       </section>
 
       {error && <div className="mb-6 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}

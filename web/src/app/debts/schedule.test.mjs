@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSchedule, installmentDueLabel, monthlyDebtCommitment, monthlyDebtLeftToPay, remainingBalance } from "./schedule.ts";
+import { buildSchedule, debtFreeMilestone, installmentDueLabel, monthlyDebtCommitment, monthlyDebtLeftToPay, remainingBalance } from "./schedule.ts";
 
 const debt = {
   id: 1,
@@ -61,6 +61,13 @@ test("monthly amount left excludes paid payments and other months", () => {
   assert.equal(monthlyDebtLeftToPay(oneTime, "2026-02"), 75);
   assert.equal(monthlyDebtLeftToPay({ ...oneTime, paidMonths: 1 }, "2026-02"), 0);
   assert.equal(monthlyDebtLeftToPay(oneTime, "2026-03"), 0);
+});
+
+test("debt-free milestone is the latest remaining scheduled payment", () => {
+  const second = { ...debt, id: 2, name: "Phone", startMonth: "2026-03", termMonths: 5 };
+  assert.deepEqual(debtFreeMilestone([debt, second], "2026-01"), { month: "2026-07", name: "Phone" });
+  assert.deepEqual(debtFreeMilestone([{ ...debt, kind: "onetime", startMonth: "2025-01" }], "2026-12"), { month: "2026-12", name: "Laptop" });
+  assert.equal(debtFreeMilestone([{ ...debt, paidMonths: debt.termMonths }], "2026-01"), null);
 });
 
 test("an unpaid final installment remains due even when prior rates exceed the original amount", () => {
