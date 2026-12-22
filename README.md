@@ -25,7 +25,12 @@ frontend.
 - 💸 **Finance** — expenses, income, savings, investments, debts, and a
   per-month budget sheet with spending-overview charts
 - 📋 **Budget tables** — rename tables or delete them for a month; Fixkosten and
-  Variable Kosten always remain available
+  Variable Kosten always remain available. The default Credit table shows due
+  dates and uses existing legacy Ratenzahlungen rows. New Credit rows select an
+  unpaid debt and copy its name, amount and due date. One-time payments use their
+  actual date; installments use the selected month. These fields are locked after
+  selection; later debt edits do not automatically update the budget row. Existing
+  manual rows remain editable.
 - 🗓️ **Debt due dates** — record an optional bank deduction day for one-time
   payments and recurring installments. For plans, the day repeats each month;
   the app does not infer a replacement date for shorter months or bank holidays.
