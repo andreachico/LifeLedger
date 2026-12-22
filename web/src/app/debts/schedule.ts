@@ -56,6 +56,28 @@ export function monthlyDebtLeftToPay(debt: Debt, month: string): number {
   return monthlyDebtCommitment(debt, month);
 }
 
+// Latest remaining scheduled payment gives the projected debt-free month.
+export function debtFreeMilestone(
+  debts: Debt[],
+  currentMonth: string,
+): { month: string; name: string } | null {
+  const outstanding = debts
+    .filter((debt) => remainingBalance(debt) > 0)
+    .map((debt) => {
+      const finalMonth =
+        debt.kind === "onetime"
+          ? debt.startMonth
+          : addMonths(debt.startMonth, debt.termMonths - 1);
+      return {
+        month: finalMonth < currentMonth ? currentMonth : finalMonth,
+        name: debt.name,
+      };
+    })
+    .sort((a, b) => a.month.localeCompare(b.month));
+
+  return outstanding.at(-1) ?? null;
+}
+
 // buildSchedule expands an installment plan into its full month-by-month table,
 // Only installments marked paid reduce the balance; future unpaid rows retain
 // the balance after the last payment actually recorded.
