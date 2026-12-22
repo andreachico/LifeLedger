@@ -1,13 +1,12 @@
 "use client";
 
-// Top bar with a breadcrumb and a static profile area. There's no auth yet, so
-// the bell and avatar are decorative placeholders. The breadcrumb is derived
-// from the current route so it reflects wherever the user has navigated.
+// Top bar with route breadcrumbs, month selection, and due-date notifications.
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { getBudgetPlan, getDebts } from "@/lib/api";
-import { remainingBalance } from "./debts/schedule";
+import { notificationsForWindow, notificationWindow, type DueNotification } from "./due-notifications";
+import type { BudgetPlan } from "@/lib/types";
 
 // Human-readable labels for each route segment. Segments without an entry fall
 // back to a title-cased version of the segment itself (e.g. an unknown slug).
@@ -76,9 +75,9 @@ export default function TopBar() {
 
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const activeMonth = monthParam && /^\d{4}-\d{2}$/.test(monthParam) ? monthParam : currentMonth;
+  const activeMonth = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : currentMonth;
 
-  let monthLabel = monthLabelText(activeMonth);
+  const monthLabel = monthLabelText(activeMonth);
 
   const router = useRouter();
   const monthRef = useRef<HTMLDivElement>(null);
@@ -89,7 +88,9 @@ export default function TopBar() {
     const [year] = activeMonth.split("-").map(Number);
     return year;
   });
-  const [dueSoon, setDueSoon] = useState<Array<{ name: string; amount: number; dueText: string }>>([]);
+  const [dueSoon, setDueSoon] = useState<DueNotification[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(true);
+  const [notificationsError, setNotificationsError] = useState(false);
 
   useEffect(() => {
     if (!monthOpen && !notificationsOpen) return;
@@ -113,26 +114,26 @@ export default function TopBar() {
 
   useEffect(() => {
     let active = true;
-    const period = activeMonth;
-    Promise.all([getBudgetPlan(period), getDebts()])
-      .then(([plan, debts]) => {
-        if (!active) return;
-        const items: Array<{ name: string; amount: number; dueText: string }> = [];
-        for (const entry of Object.values(plan ?? {})) {
-          if (entry.due && !entry.due.startsWith("notype") && Number(entry.amount) > 0) {
-            items.push({ name: entry.category || entry.type || "Budget row", amount: Number(entry.amount), dueText: entry.due });
-          }
-        }
-        for (const debt of debts) {
-          if (debt.kind === "onetime" && debt.paidMonths === 0) {
-            items.push({ name: debt.name, amount: remainingBalance(debt), dueText: monthLabelText(debt.startMonth) });
-          }
-        }
-        setDueSoon(items.slice(0, 4));
-      })
-      .catch(() => setDueSoon([]));
+    const window = notificationWindow(new Date());
+    Promise.all([
+      Promise.allSettled(window.months.map((month) => getBudgetPlan(month))),
+      Promise.allSettled([getDebts()]),
+    ]).then(([plans, [debts]]) => {
+      if (!active) return;
+      const availablePlans: Record<string, BudgetPlan> = {};
+      plans.forEach((plan, index) => {
+        if (plan.status === "fulfilled") availablePlans[window.months[index]] = plan.value ?? {};
+      });
+      setDueSoon(notificationsForWindow(
+        availablePlans,
+        debts.status === "fulfilled" ? debts.value : [],
+        window,
+      ));
+      setNotificationsError(plans.some((plan) => plan.status === "rejected") || debts.status === "rejected");
+      setNotificationsLoading(false);
+    });
     return () => { active = false; };
-  }, [monthParam]);
+  }, [activeMonth, pathname, notificationsOpen]);
 
   function selectMonth(year: number, month: number) {
     const key = `${year}-${String(month + 1).padStart(2, "0")}`;
@@ -265,8 +266,13 @@ export default function TopBar() {
           <button
             type="button"
             aria-label="Notifications"
+            aria-expanded={notificationsOpen}
             className="flex h-9 w-9 items-center justify-center rounded-full text-amber-900/70 hover:bg-amber-900/5 hover:text-amber-900"
-            onClick={() => setNotificationsOpen((prev) => !prev)}
+            onClick={() => {
+              setMonthOpen(false);
+              if (!notificationsOpen) setNotificationsLoading(true);
+              setNotificationsOpen((prev) => !prev);
+            }}
           >
             <svg
               width="20"
@@ -290,23 +296,27 @@ export default function TopBar() {
           </button>
 
           {notificationsOpen && (
-            <div className="absolute right-0 top-full z-50 mt-3 w-97.5 overflow-hidden rounded-2xl border border-amber-900/20 bg-white text-sm shadow-xl">
-              <div className="border-b border-amber-900/15 px-5 py-4">
-                <h3 className="font-serif text-2xl text-zinc-900">Due soon</h3>
+            <div className="absolute right-0 top-full z-50 mt-2 w-[min(19rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-amber-900/20 bg-white text-xs shadow-xl">
+              <div className="border-b border-amber-900/15 px-4 py-3">
+                <h3 className="font-serif text-lg text-zinc-900">Due soon</h3>
+                <p className="mt-1 text-xs text-amber-900/60">Unpaid payments due in the next 7 days, including today</p>
               </div>
 
-              <div className="flex flex-col">
-                <div className="mt-4 flex flex-col divide-y divide-amber-900/10">
-                  {dueSoon.length === 0 ? (
-                    <p className="px-5 py-8 text-center text-zinc-500">Nothing is due soon.</p>
+              <div className="flex max-h-80 flex-col overflow-y-auto">
+                {notificationsError && <p role="alert" className="px-4 pt-3 text-xs text-red-700">Some due dates could not be loaded. Reopen notifications to retry.</p>}
+                <div className="flex flex-col divide-y divide-amber-900/10">
+                  {notificationsLoading ? (
+                    <p role="status" className="px-4 py-6 text-center text-zinc-500">Loading due dates…</p>
+                  ) : dueSoon.length === 0 ? (
+                    <p className="px-4 py-6 text-center text-zinc-500">{notificationsError ? "Due dates may be unavailable." : "No unpaid payments due in the next 7 days."}</p>
                   ) : (
                     dueSoon.map((item) => (
-                      <div key={item.name} className="flex items-center justify-between px-5 py-4 text-zinc-900">
+                      <div key={item.id} className="flex items-center justify-between px-4 py-3 text-zinc-900">
                         <div className="min-w-0">
-                          <p className="truncate text-base font-medium">{item.name}</p>
-                          <p className="mt-1 text-sm text-amber-900/55">Due {item.dueText}</p>
+                          <p className="truncate text-sm font-medium">{item.name}</p>
+                          <p className="mt-1 text-xs text-amber-900/55">Due {new Date(`${item.date}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}</p>
                         </div>
-                        <p className="ml-4 whitespace-nowrap font-mono text-base font-semibold tabular-nums">{currency.format(item.amount)}</p>
+                        <p className="ml-3 whitespace-nowrap font-mono text-sm font-semibold tabular-nums">{currency.format(item.amount)}</p>
                       </div>
                     ))
                   )}
