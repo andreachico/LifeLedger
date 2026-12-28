@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { getBudgetPlan, getDebts } from "@/lib/api";
 import { notificationsForWindow, notificationWindow, type DueNotification } from "./due-notifications";
-import type { BudgetPlan } from "@/lib/types";
+import type { BudgetPlan, User } from "@/lib/types";
 
 // Human-readable labels for each route segment. Segments without an entry fall
 // back to a title-cased version of the segment itself (e.g. an unknown slug).
@@ -36,6 +36,15 @@ function titleCase(segment: string): string {
 function monthLabelText(month: string) {
   const [year, m] = month.split("-").map(Number);
   return new Date(year, m - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+}
+
+function userInitials(user: User): string {
+  const first = user.firstName.trim();
+  const last = user.lastName.trim();
+  if (first || last) {
+    return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+  }
+  return user.username.slice(0, 2).toUpperCase();
 }
 
 function buildCrumbs(pathname: string): Crumb[] {
@@ -91,6 +100,20 @@ export default function TopBar() {
   const [dueSoon, setDueSoon] = useState<DueNotification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(true);
   const [notificationsError, setNotificationsError] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: User | null) => {
+        if (active) setUser(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!monthOpen && !notificationsOpen) return;
@@ -327,7 +350,7 @@ export default function TopBar() {
         </div>
 
         <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#d4a24a] text-xs font-bold text-[#1b241f]">
-          AC
+          {user ? userInitials(user) : "··"}
         </span>
       </div>
     </header>
