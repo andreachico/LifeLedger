@@ -101,7 +101,7 @@ function greeting(): string {
 const SECTION_META: Record<string, { title: string; color: string }> = {
   fix: { title: "Fixed Costs", color: C.green },
   variable: { title: "Variable Costs", color: C.rust },
-  raten: { title: "Installments", color: C.yellow },
+  raten: { title: "Credit", color: C.yellow },
   sinking: { title: "Sinking Funds", color: C.blue },
   savings: { title: "Savings", color: C.teal },
   birthdays: { title: "Birthdays", color: C.pink },
@@ -562,7 +562,10 @@ export default async function OverviewPage() {
   const allocations = [...sectionTotals.entries()]
     .map(([id, amount]) => ({
       id,
-      title: tableTitles.get(id) || overrideTitles.get(id) || sectionTitle(id),
+      title: (() => {
+        const title = overrideTitles.get(id) || tableTitles.get(id) || sectionTitle(id);
+        return /^(ratenzahlungen|ratenzahlung)$/i.test(title) ? "Credit" : title;
+      })(),
       color: sectionColor(id),
       amount,
     }))

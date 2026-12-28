@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { BudgetPlan, Expense } from "@/lib/types";
+import type { BudgetPlan, Debt, Expense } from "@/lib/types";
 import {
   getBudgetPlan,
   getBudgetTypeOptions,
+  getDebts,
   getIncome,
   getInvestmentHoldings,
   getSavingsFunds,
@@ -21,6 +22,7 @@ import BudgetDropdown from "../budget-dropdown";
 import ConfirmDialog from "../confirm-dialog";
 import DatePicker from "../date-picker";
 import { iconColor } from "../category-icons";
+import { availableCreditDebts, installmentOptionLabel, installmentRowFields } from "./installment-options";
 
 const currency = new Intl.NumberFormat("en-IE", {
   style: "currency",
@@ -375,11 +377,12 @@ const SECTIONS: Section[] = [
   { id: "fix", title: "Fixkosten", showDue: true, showType: false, rows: FIXKOSTEN },
   { id: "others", title: "Others", showDue: false, rows: [] },
   { id: "savings", title: "Savings", showDue: false, rows: [] },
+  { id: "raten", title: "Credit", showDue: true, rows: [] },
 ];
 
 // The built-in tables every user starts with. Variable Kosten is rendered
 // separately. Only Fixkosten and Variable Kosten cannot be removed.
-const DEFAULT_SECTION_IDS = new Set(["fix", "others", "savings"]);
+const DEFAULT_SECTION_IDS = new Set(["fix", "others", "savings", "raten"]);
 const PROTECTED_TABLE_IDS = new Set(["fix", "variable"]);
 
 // Variable Kosten has its own Soll / Ist layout, kept separate from the
@@ -408,10 +411,8 @@ const LEGACY_TITLES: Record<string, string> = {
   investments: "Investments",
   savings: "Savings",
   sinking: "Sinking Funds",
-  raten: "Ratenzahlungen",
   birthdays: "Birthdays",
 };
-const LEGACY_SHOW_DUE = new Set(["raten"]);
 
 // Section ids that are never user tables: the defaults plus the synthetic ones.
 const RESERVED_SECTION_IDS = new Set([
@@ -435,11 +436,13 @@ function extractTables(plan: BudgetPlan): CustomTable[] {
     // (e.g. "savings") must not resurface as a duplicate user table.
     if (RESERVED_SECTION_IDS.has(id)) continue;
     const entry = plan[key];
+    const title = entry.category.trim().toLowerCase();
+    const isLegacyCredit = title === "ratenzahlungen" || title === "ratenzahlung";
     seen.add(id);
     tables.push({
       id,
-      title: entry.category,
-      showDue: entry.type === "due",
+      title: isLegacyCredit ? "Credit" : entry.category,
+      showDue: isLegacyCredit || entry.type === "due",
       // Tables saved before this flag existed have no marker -> keep the column.
       showType: entry.due !== "notype",
     });
@@ -461,7 +464,7 @@ function extractTables(plan: BudgetPlan): CustomTable[] {
     tables.push({
       id: section,
       title: LEGACY_TITLES[section] ?? section,
-      showDue: LEGACY_SHOW_DUE.has(section),
+      showDue: false,
       showType: true,
     });
   }
@@ -481,7 +484,7 @@ function extractOverrides(plan: BudgetPlan): Record<string, SectionOverride> {
     const id = key.slice("override:".length);
     const entry = plan[key];
     out[id] = {
-      title: entry.category,
+      title: id === "raten" && /^(ratenzahlungen|ratenzahlung)$/i.test(entry.category.trim()) ? "Credit" : entry.category,
       showDue: entry.type === "due",
       showType: entry.due !== "notype",
     };
@@ -780,6 +783,8 @@ export default function BudgetSheet({
   const [travelDestinationOptions, setTravelDestinationOptions] = useState<
     string[]
   >([]);
+  const [installmentPlans, setInstallmentPlans] = useState<Debt[]>([]);
+  const [installmentsStatus, setInstallmentsStatus] = useState<"idle" | "loaded" | "error">("idle");
   useEffect(() => {
     let active = true;
     Promise.all([getSavingsFunds(), getInvestmentHoldings()])
@@ -989,6 +994,31 @@ export default function BudgetSheet({
     readOnly?: boolean;
     initial: { type: string; category: string; amount: string; due: string; travel?: string };
   } | null>(null);
+  // Legacy Ratenzahlungen tables use the stable "raten" id; newly created
+  // tables can opt in by name. Renaming a legacy table does not break it.
+  function isInstallmentSection(id: string): boolean {
+    if (id === "raten") return true;
+    const title = customTables.find((table) => table.id === id)?.title.trim().toLowerCase();
+    return title === "credit" || title === "ratenzahlungen" || title === "ratenzahlung";
+  }
+  const installmentModalOpen =
+    (modalSection !== null && isInstallmentSection(modalSection)) ||
+    (editing !== null && isInstallmentSection(editing.sectionId));
+  useEffect(() => {
+    if (!installmentModalOpen) return;
+    let active = true;
+    getDebts()
+      .then((debts) => {
+        if (!active) return;
+        setInstallmentPlans(availableCreditDebts(debts));
+        setInstallmentsStatus("loaded");
+      })
+      .catch(() => {
+        if (active) setInstallmentsStatus("error");
+      });
+    return () => { active = false; };
+  }, [installmentModalOpen]);
+
   // Add/rename-table modal state (null = closed).
   const [modalTable, setModalTable] = useState<
     | { mode: "add" }
@@ -1081,6 +1111,11 @@ export default function BudgetSheet({
     }));
   }
 
+  function openAddRow(sectionId: string) {
+    setInstallmentsStatus("idle");
+    setModalSection(sectionId);
+  }
+
   // Add a custom row to a section from the "Add row" modal. The user fills in
   // its labels/amount in the modal; every change is persisted.
   function addRow(
@@ -1108,6 +1143,7 @@ export default function BudgetSheet({
       [sectionId]: { ...(prev[sectionId] ?? {}), [id]: data.amount },
     }));
     setModalSection(null);
+    setInstallmentsStatus("idle");
   }
 
   // Remove a row. Custom rows are dropped entirely; built-in rows are marked
@@ -1162,6 +1198,7 @@ export default function BudgetSheet({
     isBuiltin: boolean,
     amount: string,
   ) {
+    setInstallmentsStatus("idle");
     setEditing({
       sectionId,
       rowId: row.id,
@@ -1240,6 +1277,7 @@ export default function BudgetSheet({
       setAmount(sectionId, rowId, data.amount);
     }
     setEditing(null);
+    setInstallmentsStatus("idle");
   }
 
   // Create a new user table from the add-table modal.
@@ -1400,13 +1438,13 @@ export default function BudgetSheet({
     const o = sectionOverrides[base.id];
     if (!o) return {
       ...base,
-      showDue: base.id === "fix" ? true : base.showDue,
+      showDue: base.id === "fix" || base.id === "raten" ? true : base.showDue,
       showType: base.id === "fix" ? false : base.id === "savings" ? true : base.showType,
     };
     return {
       ...base,
       title: o.title,
-      showDue: base.id === "fix" ? true : o.showDue,
+      showDue: base.id === "fix" || base.id === "raten" ? true : o.showDue,
       // Fixkosten always uses due day/month instead of the Type field.
       showType:
         base.id === "fix" ? false : base.id === "savings" ? true : o.showType,
@@ -1448,7 +1486,7 @@ export default function BudgetSheet({
       return {
         title: o?.title ?? s.title,
         amountLabel: "Budget (€)",
-        showDue: sectionId === "fix" ? true : o?.showDue ?? s.showDue,
+        showDue: sectionId === "fix" || sectionId === "raten" ? true : o?.showDue ?? s.showDue,
         // Fixkosten always uses due day/month instead of the Type field.
         showType:
           sectionId === "fix" ? false : sectionId === "savings" ? true : o ? o.showType : s.showType !== false,
@@ -1637,7 +1675,7 @@ export default function BudgetSheet({
               hidden={hidden[SECTIONS[0].id]}
               paid={paid[SECTIONS[0].id]}
               typeOptions={typesFor(SECTIONS[0].id)}
-              onAddRow={setModalSection}
+              onAddRow={openAddRow}
               onDeleteRow={deleteRow}
               onEditRow={editRow}
               onStartEdit={startEdit}
@@ -1687,13 +1725,13 @@ export default function BudgetSheet({
                 hidden={hidden[section.id]}
                 paid={paid[section.id]}
                 typeOptions={typesFor(section.id)}
-                onAddRow={setModalSection}
+                onAddRow={openAddRow}
                 onDeleteRow={deleteRow}
                 onEditRow={editRow}
                 onStartEdit={startEdit}
                 onTogglePaid={togglePaid}
                 onAddType={(v) => addTypeOption(section.id, v)}
-                onEditTable={() => editBuiltin(section)}
+                onEditTable={() => editBuiltin(section, section.id === "raten")}
                 onDeleteTable={() => setPendingDeleteTable({ id: section.id, title: sectionTitle(section.id) })}
                 onCopyNext={() => requestCopy(section.id)}
                 dueMonth={month}
@@ -1717,7 +1755,7 @@ export default function BudgetSheet({
                 hidden={hidden[t.id]}
                 paid={paid[t.id]}
                 typeOptions={typesFor(t.id)}
-                onAddRow={setModalSection}
+                onAddRow={openAddRow}
                 onDeleteRow={deleteRow}
                 onEditRow={editRow}
                 onStartEdit={startEdit}
@@ -1805,8 +1843,10 @@ export default function BudgetSheet({
               onSetTypeIcon={(name, icon) =>
                 setTypeIcon(VARIABLE_CATEGORY_SECTION, name, icon)
               }
-              onClose={() => setModalSection(null)}
+              onClose={() => { setModalSection(null); setInstallmentsStatus("idle"); }}
               onSubmit={(data) => addRow(modalSection, data)}
+              installmentPlans={isInstallmentSection(modalSection) ? installmentPlans : undefined}
+              installmentsStatus={installmentsStatus}
               travelDestinationOptions={
                 modalSection === "savings" ? travelDestinationOptions : []
               }
@@ -1844,8 +1884,11 @@ export default function BudgetSheet({
                 }
                 initial={editing.initial}
                 readOnly={editing.readOnly}
-                onClose={() => setEditing(null)}
+                onClose={() => { setEditing(null); setInstallmentsStatus("idle"); }}
                 onSubmit={saveEdit}
+                dueMonth={month}
+                installmentPlans={isInstallmentSection(editing.sectionId) ? installmentPlans : undefined}
+                installmentsStatus={installmentsStatus}
                 travelDestinationOptions={
                   editing.sectionId === "savings"
                     ? travelDestinationOptions
@@ -2065,6 +2108,7 @@ function CostSection({ section, amounts, custom, hidden, paid, typeOptions, onAd
   onAddType: (value: string) => void; onEditTable?: () => void; onDeleteTable?: () => void; onCopyNext?: () => void;
   rowFilter: "all" | "unpaid"; dueMonth: string;
 }) {
+  const isCredit = section.id === "raten" || /^(credit|ratenzahlungen|ratenzahlung)$/i.test(section.title.trim());
   const builtinRows = section.rows.filter((row) => !hidden?.has(row.id));
   const allRows = [...builtinRows, ...custom];
   const total = sumSection(builtinRows, amounts) + custom.reduce((sum, row) => sum + Number(amounts[row.id] || 0), 0);
@@ -2099,14 +2143,23 @@ function CostSection({ section, amounts, custom, hidden, paid, typeOptions, onAd
         )}
       </div>
 
-      <div className="border-t border-amber-900/15">
+      <div className="overflow-x-auto border-t border-amber-900/15">
+        {isCredit && filteredRows.length > 0 && (
+          <div className="flex min-w-110 items-center gap-3 border-b border-amber-900/15 px-6 py-2 text-[10px] font-semibold uppercase tracking-wide text-amber-900/55">
+            <span className="w-7 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1">Category</span>
+            <span className="w-24 shrink-0 text-center">Due date</span>
+            <span className="w-24 shrink-0 text-right">Budget</span>
+            <span className="w-19 shrink-0" aria-hidden="true" />
+          </div>
+        )}
         {filteredRows.length === 0 ? (
           <p className="px-5 py-8 text-center text-sm text-amber-900/50">No items yet.</p>
         ) : (
           filteredRows.map((row) => {
             const isPaid = paid?.has(row.id) ?? false;
             return (
-              <div key={row.id} className="flex h-14 items-center gap-3 border-b border-amber-900/15 px-6 last:border-b-0">
+              <div key={row.id} className={`flex h-14 items-center gap-3 border-b border-amber-900/15 px-6 last:border-b-0 ${isCredit ? "min-w-110" : ""}`}>
                 <button
                   type="button"
                   onClick={() => onTogglePaid?.(section.id, row.id)}
@@ -2123,9 +2176,10 @@ function CostSection({ section, amounts, custom, hidden, paid, typeOptions, onAd
                     : row.type && <p className="mt-1 text-xs text-amber-900/55">{row.type}</p>}
                   {row.travel && <p className="mt-1 text-xs text-amber-900/55">✈ {row.travel.replace(/^travel:/, "")}</p>}
                 </div>
-                <div className="flex items-center gap-6">
+                <div className="flex items-center gap-3">
+                  {isCredit && <div className="w-24 shrink-0 text-center text-xs text-amber-900/65">{row.due || "—"}</div>}
                   <div className="text-right">
-                    <p className={`font-mono text-base tabular-nums ${isPaid ? "text-emerald-700" : "text-zinc-900"}`}>{currency.format(Number(amounts[row.id] || 0))}</p>
+                    <p className={`${isCredit ? "w-24" : ""} font-mono text-base tabular-nums ${isPaid ? "text-emerald-700" : "text-zinc-900"}`}>{currency.format(Number(amounts[row.id] || 0))}</p>
                   </div>
                   <div className="flex items-center gap-1">
                     <button type="button" onClick={() => onStartEdit(section.id, row, builtinRows.some((item) => item.id === row.id), amounts[row.id] ?? "")} aria-label={`Edit ${row.category}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-amber-900/55 hover:bg-amber-900/5 hover:text-amber-900">
@@ -2258,10 +2312,12 @@ function isoToDueDayMonth(value: string): string {
 }
 
 // Row modal.
-function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, showType, dueLabel = "Due date", dueMonth, typeOptions, onAddType, onRenameType, onDeleteType, showIcons, iconsAvailable, iconsError, iconForName, onSetTypeIcon, iconSubject = "type", travelDestinationOptions = [], readOnly = false, initial, onClose, onSubmit }: {
+function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, showType, dueLabel = "Due date", dueMonth, typeOptions, onAddType, onRenameType, onDeleteType, showIcons, iconsAvailable, iconsError, iconForName, onSetTypeIcon, iconSubject = "type", travelDestinationOptions = [], installmentPlans, installmentsStatus, readOnly = false, initial, onClose, onSubmit }: {
   title: string; submitLabel: string; sectionTitle: string; amountLabel: string; showDue: boolean; showType: boolean; dueLabel?: string; dueMonth?: string; typeOptions: string[]; onAddType: (type: string) => void;
   onRenameType?: (oldName: string, newName: string) => void; onDeleteType?: (name: string) => void; showIcons?: boolean; iconsAvailable?: boolean; iconsError?: boolean; iconForName?: (name: string) => string; onSetTypeIcon?: (name: string, icon: string) => void; iconSubject?: "type" | "category";
   travelDestinationOptions?: string[];
+  installmentPlans?: Debt[];
+  installmentsStatus?: "idle" | "loaded" | "error";
   readOnly?: boolean;
   initial?: { type: string; category: string; amount: string; due: string; travel?: string }; onClose: () => void; onSubmit: (data: { type: string; category: string; amount: string; due: string; travel?: string }) => void;
 }) {
@@ -2270,12 +2326,22 @@ function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, show
   const [amount, setAmount] = useState(initial?.amount ?? "");
   const [due, setDue] = useState(initial?.due ?? "");
   const [draftIcons, setDraftIcons] = useState<Record<string, string>>({});
+  const [selectedInstallment, setSelectedInstallment] = useState("");
   useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); }; window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key); }, [onClose]);
   const isTravelType = type.trim().toLowerCase() === "travel";
   const showTravelDestinationDropdown = !readOnly && isTravelType && travelDestinationOptions.length > 0;
+  const isInstallmentRow = installmentPlans !== undefined && !readOnly;
+  // Existing manually entered rows stay editable without silently linking them
+  // to a similarly named plan. New rows must explicitly choose a plan.
+  const selectedPlanValid = installmentsStatus === "loaded" && installmentPlans?.some(
+    (plan) => installmentOptionLabel(plan, installmentPlans) === selectedInstallment,
+  );
+  const lockInstallmentFields = isInstallmentRow && Boolean(selectedPlanValid);
   const canSubmit =
     readOnly ||
-    (showTravelDestinationDropdown || (showIcons && iconSubject === "category")
+    (isInstallmentRow
+      ? Boolean(selectedPlanValid || (initial?.category.trim() && !selectedInstallment))
+      : showTravelDestinationDropdown || (showIcons && iconSubject === "category")
       ? category.trim() !== ""
       : type.trim() !== "" || category.trim() !== "");
   const fieldClass = "w-full rounded-xl border border-amber-900/15 bg-amber-50/40 px-3.5 py-2.5 text-sm outline-none focus:border-amber-600";
@@ -2300,11 +2366,37 @@ function RowModal({ title, submitLabel, sectionTitle, amountLabel, showDue, show
           onSubmit({ type: type.trim(), category: category.trim(), amount: amount.trim(), due: due.trim() });
         }}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {installmentPlans && !readOnly && (
+              <div className="flex flex-col gap-1.5 sm:col-span-2">
+                <span className="text-sm font-medium">Debt payment</span>
+                {initial?.category && !selectedInstallment && <p className="text-xs text-amber-900/60">Existing category: {initial.category}. Select a plan to replace it, or save the existing row unchanged.</p>}
+                {installmentsStatus === "loaded" && installmentPlans.length > 0 ? (
+                  <BudgetDropdown
+                    value={selectedInstallment}
+                    options={installmentPlans.map((plan) => installmentOptionLabel(plan, installmentPlans))}
+                    onChange={(label) => {
+                      const plan = installmentPlans.find((item) => installmentOptionLabel(item, installmentPlans) === label);
+                      if (!plan) return;
+                      const fields = installmentRowFields(plan, dueMonth ?? "");
+                      setSelectedInstallment(label);
+                      setCategory(fields.category);
+                      setAmount(fields.amount);
+                      setDue(fields.due);
+                    }}
+                    placeholder="Select an installment or one-time debt"
+                    ariaLabel="Debt payment"
+                  />
+                ) : <p role={installmentsStatus === "error" ? "alert" : "status"} className="text-xs text-amber-900/70">{installmentsStatus === "error" ? "Could not load debts. Close and reopen this dialog to retry." : installmentsStatus === "loaded" ? "No unpaid debts found." : "Loading debts…"}</p>}
+              </div>
+            )}
             {!readOnly && showType && <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Type</span><BudgetDropdown value={type} options={typeOptions.includes(type) || !type ? typeOptions : [type, ...typeOptions]} onChange={setType} onAddNew={onAddType} onRename={onRenameType} onDelete={onDeleteType} placeholder="Select a type" addLabel="Add new type…" ariaLabel="Type"/></label>}
-            {!readOnly && !showTravelDestinationDropdown && <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Category</span><input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Category name" className={fieldClass} /></label>}
+            {!readOnly && !isInstallmentRow && !showTravelDestinationDropdown && <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Category</span><input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Category name" className={fieldClass} /></label>}
             {!readOnly && showTravelDestinationDropdown && <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Travel destination</span><BudgetDropdown value={category} options={travelDestinationOptions.includes(category) || !category ? travelDestinationOptions : [category, ...travelDestinationOptions]} onChange={setCategory} placeholder="Select destination" ariaLabel="Travel destination" /></label>}
-            <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">{amountLabel}</span><input type="number" step="0.01" min="0" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" className={fieldClass} /></label>
-            {!readOnly && showDue && (
+            <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">{amountLabel}</span><input type="number" step="0.01" min="0" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" disabled={lockInstallmentFields} className={`${fieldClass} disabled:cursor-not-allowed disabled:opacity-60`} /></label>
+            {!readOnly && (showDue || lockInstallmentFields) && (
+              lockInstallmentFields ? (
+                <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Due date</span><input value={due} disabled placeholder="No valid due date for this month" className={`${fieldClass} disabled:cursor-not-allowed disabled:opacity-60`} /></label>
+              ) :
               dueLabel === "Due Day/Month" ? (
                 <label className="flex flex-col gap-1.5">
                   <span className="text-sm font-medium">{dueLabel}</span>
