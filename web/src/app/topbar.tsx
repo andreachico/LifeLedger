@@ -19,6 +19,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   debts: "Debts",
   year: "Year at a Glance",
   habits: "Habit Tracker",
+  backup: "Data Backup & Restore",
 };
 
 type Crumb = { label: string; href: string };
