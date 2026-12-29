@@ -48,7 +48,11 @@ func main() {
 	if closer, ok := authStore.(interface{ Close() }); ok {
 		defer closer.Close()
 	}
-	authHandler := auth.NewHandler(authStore, sessionSecret(), cookieSecure())
+	resetMailer, err := auth.NewSMTPMailerFromEnv()
+	if err != nil {
+		log.Fatalf("invalid SMTP password reset configuration: %v", err)
+	}
+	authHandler := auth.NewHandler(authStore, sessionSecret(), cookieSecure(), resetMailer)
 	authHandler.Register(mux)
 
 	// Everything below is per-user and must be behind a login. We register these
@@ -123,8 +127,12 @@ func main() {
 	// expense and budget route is protected by the auth middleware.
 	mux.Handle("/", authHandler.RequireAuth(protected))
 
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
 	srv := &http.Server{
-		Addr:    ":8080",
+		Addr:    ":" + port,
 		Handler: logging(mux), // wrap every request with the logging middleware.
 		// A small header-read timeout protects against slow-loris style clients.
 		ReadHeaderTimeout: 5 * time.Second,
