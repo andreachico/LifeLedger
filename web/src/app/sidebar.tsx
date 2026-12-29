@@ -6,8 +6,9 @@
 // with the amber/terracotta accent.
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { logout } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { changePassword, logout } from "@/lib/api";
+import { passwordProblem } from "@/lib/password";
 import type { User } from "@/lib/types";
 
 type NavItem = {
@@ -214,7 +215,6 @@ export default function Sidebar() {
           </NavIcon>
           Dashboard
         </Link>
-
         {NAV_GROUPS.map((group) => (
           <div key={group.title} className="flex flex-col gap-1">
             <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-amber-100/35">
@@ -248,7 +248,16 @@ export default function Sidebar() {
 // them log out, which clears the session cookie and returns to the login page.
 function UserMenu() {
   const router = useRouter();
+  const settingsRef = useRef<HTMLDivElement>(null);
   const [user, setUser] = useState<User | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [changeOpen, setChangeOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [repeatPassword, setRepeatPassword] = useState("");
+  const [changeBusy, setChangeBusy] = useState(false);
+  const [changeError, setChangeError] = useState("");
+  const [changeSuccess, setChangeSuccess] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -263,12 +272,57 @@ function UserMenu() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (!settingsRef.current?.contains(event.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSettingsOpen(false);
+    };
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [settingsOpen]);
+
   async function handleLogout() {
     try {
       await logout();
     } finally {
       router.replace("/login");
       router.refresh();
+    }
+  }
+
+  async function handleChangePassword(event: React.FormEvent) {
+    event.preventDefault();
+    setChangeError("");
+    setChangeSuccess("");
+    const weak = passwordProblem(newPassword);
+    if (weak) {
+      setChangeError(weak);
+      return;
+    }
+    if (newPassword !== repeatPassword) {
+      setChangeError("Passwords do not match");
+      return;
+    }
+    setChangeBusy(true);
+    try {
+      await changePassword({ currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setRepeatPassword("");
+      setChangeSuccess("Password changed. Other signed-in sessions have been signed out.");
+    } catch (err) {
+      setChangeError(err instanceof Error ? err.message : "Could not change password.");
+    } finally {
+      setChangeBusy(false);
     }
   }
 
@@ -308,6 +362,168 @@ function UserMenu() {
           </svg>
         </button>
       </div>
+      <div ref={settingsRef} className="relative mt-2">
+        <button
+          type="button"
+          onClick={() => setSettingsOpen((open) => !open)}
+          aria-label="Settings"
+          aria-expanded={settingsOpen}
+          aria-controls="settings-menu"
+          className={`flex h-10 w-full items-center gap-3 rounded-xl border px-3 text-sm font-medium transition ${
+            settingsOpen
+              ? "border-white/10 bg-white/10 text-amber-50"
+              : "border-white/5 bg-white/[0.03] text-amber-50/70 hover:bg-white/[0.07] hover:text-amber-50"
+          }`}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="3" />
+            <path d="m19.4 15 .1.1a1.7 1.7 0 0 1-2.4 2.4l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a1.7 1.7 0 0 1-3.4 0v-.2a1.7 1.7 0 0 0-2.9-1.2l-.1.1a1.7 1.7 0 1 1-2.4-2.4l.1-.1a1.7 1.7 0 0 0-1.2-2.9H4a1.7 1.7 0 0 1 0-3.4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a1.7 1.7 0 1 1 2.4-2.4l.1.1a1.7 1.7 0 0 0 2.9-1.2V2a1.7 1.7 0 0 1 3.4 0v.2a1.7 1.7 0 0 0 2.9 1.2l.1-.1a1.7 1.7 0 1 1 2.4 2.4l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a1.7 1.7 0 0 1 0 3.4h-.2a1.7 1.7 0 0 0-1.2 2.9Z" />
+          </svg>
+          Settings
+          <svg
+            className={`ml-auto h-4 w-4 transition-transform ${settingsOpen ? "rotate-180" : ""}`}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+        {settingsOpen && (
+          <div
+            id="settings-menu"
+            className="absolute bottom-full left-0 z-30 mb-2 w-full rounded-xl border border-white/10 bg-[#26332b] p-1.5 shadow-xl shadow-black/30"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                setChangeError("");
+                setChangeSuccess("");
+                setChangeOpen(true);
+              }}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-amber-50/85 transition hover:bg-white/5 hover:text-amber-50"
+            >
+              <NavIcon>
+                <rect x="4" y="10" width="16" height="11" rx="2" />
+                <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+              </NavIcon>
+              Change password
+            </button>
+            <Link
+              href="/backup"
+              onClick={() => setSettingsOpen(false)}
+              className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-amber-50/85 transition hover:bg-white/5 hover:text-amber-50"
+            >
+              <NavIcon>
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </NavIcon>
+              Backup &amp; Restore
+            </Link>
+          </div>
+        )}
+      </div>
+      {changeOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-zinc-900/45 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !changeBusy) setChangeOpen(false);
+          }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="change-password-title"
+            onSubmit={handleChangePassword}
+            className="w-full max-w-md rounded-2xl border border-amber-900/10 bg-white p-6 text-zinc-900 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 id="change-password-title" className="font-serif text-2xl font-semibold">Change password</h2>
+                <p className="mt-1 text-sm text-amber-900/55">Confirm your current password to continue.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChangeOpen(false)}
+                disabled={changeBusy}
+                aria-label="Close"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-900/50 hover:bg-amber-900/5 disabled:opacity-50"
+              >
+                ×
+              </button>
+            </div>
+            {changeSuccess ? (
+              <div className="mt-5 rounded-xl border border-emerald-800/15 bg-emerald-50 px-4 py-3 text-sm text-emerald-900" role="status">
+                {changeSuccess}
+              </div>
+            ) : (
+              <div className="mt-5 grid gap-4">
+                <label className="grid gap-1.5 text-sm font-medium">
+                  Current password
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(event) => setCurrentPassword(event.target.value)}
+                    required
+                    className="h-10 rounded-lg border border-amber-900/15 px-3 font-normal focus:border-amber-700 focus:outline-none"
+                  />
+                </label>
+                <label className="grid gap-1.5 text-sm font-medium">
+                  New password
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    minLength={8}
+                    required
+                    className="h-10 rounded-lg border border-amber-900/15 px-3 font-normal focus:border-amber-700 focus:outline-none"
+                  />
+                </label>
+                <label className="grid gap-1.5 text-sm font-medium">
+                  Repeat new password
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={repeatPassword}
+                    onChange={(event) => setRepeatPassword(event.target.value)}
+                    minLength={8}
+                    required
+                    className="h-10 rounded-lg border border-amber-900/15 px-3 font-normal focus:border-amber-700 focus:outline-none"
+                  />
+                </label>
+                <p className="text-xs text-amber-900/55">Use 8–72 bytes, including uppercase, lowercase, a number, and a symbol.</p>
+                {changeError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{changeError}</p>}
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setChangeOpen(false)} disabled={changeBusy} className="h-10 rounded-lg border border-amber-900/15 px-4 text-sm font-medium text-zinc-700 hover:bg-amber-50 disabled:opacity-50">
+                    Cancel
+                  </button>
+                  <button type="submit" disabled={changeBusy} className="h-10 rounded-lg bg-emerald-800 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
+                    {changeBusy ? "Updating…" : "Update password"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </form>
+        </div>
+      )}
     </div>
   );
 }

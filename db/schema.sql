@@ -12,10 +12,22 @@ CREATE TABLE IF NOT EXISTS users (
     first_name    TEXT NOT NULL DEFAULT '',
     last_name     TEXT NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL,
+    session_version INTEGER NOT NULL DEFAULT 1,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_idx ON users (lower(username));
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_idx ON users (lower(email)) WHERE email <> '';
+
+-- Password reset tokens are stored as SHA-256 hashes, expire, and are deleted
+-- atomically when used. Auth startup applies these statements to old volumes too.
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS password_reset_tokens_user_id_idx
+    ON password_reset_tokens (user_id);
 
 CREATE TABLE IF NOT EXISTS expenses (
     id          SERIAL PRIMARY KEY,                 -- auto-incrementing integer ID

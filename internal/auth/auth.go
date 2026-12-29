@@ -23,12 +23,13 @@ import (
 // User is an account. The password hash never leaves the server — it is omitted
 // from JSON so it can't accidentally be sent to the browser.
 type User struct {
-	ID           int    `json:"id"`
-	Username     string `json:"username"`
-	Email        string `json:"email"`
-	FirstName    string `json:"firstName"`
-	LastName     string `json:"lastName"`
-	PasswordHash string `json:"-"`
+	ID             int    `json:"id"`
+	Username       string `json:"username"`
+	Email          string `json:"email"`
+	FirstName      string `json:"firstName"`
+	LastName       string `json:"lastName"`
+	PasswordHash   string `json:"-"`
+	SessionVersion int    `json:"-"`
 }
 
 // contextKey is an unexported type so no other package can collide with our
@@ -72,12 +73,13 @@ func validEmail(addr string) bool {
 	return err == nil && parsed.Address == addr
 }
 
-// strongPassword enforces a basic password-strength policy: at least 8
-// characters including an uppercase letter, a lowercase letter, a digit, and a
-// symbol. It returns a human-readable reason when the password is too weak.
+// strongPassword enforces the password policy and bcrypt's 72-byte input limit.
 func strongPassword(pw string) (ok bool, reason string) {
 	if len(pw) < 8 {
 		return false, "password must be at least 8 characters long"
+	}
+	if len(pw) > 72 {
+		return false, "password must be at most 72 bytes long"
 	}
 	var hasUpper, hasLower, hasDigit, hasSymbol bool
 	for _, r := range pw {
@@ -101,36 +103,48 @@ func strongPassword(pw string) (ok bool, reason string) {
 // sessionTTL is how long a login lasts before the cookie expires.
 const sessionTTL = 7 * 24 * time.Hour
 
-// signToken builds a tamper-proof session token of the form
-// "userID.expiryUnix.signature", where the signature is an HMAC-SHA256 of the
-// first two fields keyed by the server secret. Without the secret an attacker
-// can't forge or alter a token.
-func signToken(userID int, expiry time.Time, secret []byte) string {
-	payload := fmt.Sprintf("%d.%d", userID, expiry.Unix())
+// signToken builds a tamper-proof session token with a user ID, session
+// version, expiry, and HMAC-SHA256 signature.
+func signToken(userID, sessionVersion int, expiry time.Time, secret []byte) string {
+	payload := fmt.Sprintf("%d.%d.%d", userID, sessionVersion, expiry.Unix())
 	return payload + "." + sign(payload, secret)
 }
 
 // verifyToken checks a token's signature and expiry and returns the user ID it
-// encodes. ok is false for any malformed, altered, or expired token.
-func verifyToken(token string, secret []byte) (userID int, ok bool) {
+// encodes. It also accepts the prior token format as session version 1 so
+// deploying password-reset support does not sign out existing users.
+func verifyToken(token string, secret []byte) (userID, sessionVersion int, ok bool) {
 	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return 0, false
+	if len(parts) != 3 && len(parts) != 4 {
+		return 0, 0, false
 	}
+	version := 1
+	expiryIndex := 1
+	signatureIndex := 2
 	payload := parts[0] + "." + parts[1]
-	// hmac.Equal is a constant-time compare, which avoids timing attacks.
-	if !hmac.Equal([]byte(parts[2]), []byte(sign(payload, secret))) {
-		return 0, false
+	if len(parts) == 4 {
+		var err error
+		version, err = strconv.Atoi(parts[1])
+		if err != nil || version < 1 {
+			return 0, 0, false
+		}
+		expiryIndex = 2
+		signatureIndex = 3
+		payload = strings.Join(parts[:3], ".")
 	}
-	exp, err := strconv.ParseInt(parts[1], 10, 64)
+	// hmac.Equal is a constant-time compare, which avoids timing attacks.
+	if !hmac.Equal([]byte(parts[signatureIndex]), []byte(sign(payload, secret))) {
+		return 0, 0, false
+	}
+	exp, err := strconv.ParseInt(parts[expiryIndex], 10, 64)
 	if err != nil || time.Now().After(time.Unix(exp, 0)) {
-		return 0, false
+		return 0, 0, false
 	}
 	id, err := strconv.Atoi(parts[0])
-	if err != nil {
-		return 0, false
+	if err != nil || id < 1 {
+		return 0, 0, false
 	}
-	return id, true
+	return id, version, true
 }
 
 // sign computes the hex HMAC-SHA256 of payload with the given secret.
