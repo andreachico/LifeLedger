@@ -24,10 +24,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /income/{id}", h.delete)
 }
 
-// list returns the caller's income for the "month" query param ("YYYY-MM").
+// list returns the caller's income for a month, or all months when omitted.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	month := r.URL.Query().Get("month")
-	if !monthPattern.MatchString(month) {
+	if month != "" && !monthPattern.MatchString(month) {
 		writeError(w, http.StatusBadRequest, "month query param must be in YYYY-MM format")
 		return
 	}
