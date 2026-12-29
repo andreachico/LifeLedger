@@ -34,7 +34,8 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
-// List returns the caller's income for a month, sorted by ID for stable output.
+// List returns the caller's income for a month, or all months when month is
+// empty. Results are sorted by ID for stable output.
 func (s *MemoryStore) List(ctx context.Context, month string) ([]Income, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -42,7 +43,7 @@ func (s *MemoryStore) List(ctx context.Context, month string) ([]Income, error) 
 	userID := auth.UserID(ctx)
 	list := make([]Income, 0)
 	for id, i := range s.items {
-		if s.owner[id] == userID && i.Month == month {
+		if s.owner[id] == userID && (month == "" || i.Month == month) {
 			list = append(list, i)
 		}
 	}

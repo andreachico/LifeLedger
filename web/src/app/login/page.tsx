@@ -4,8 +4,10 @@
 // reach (the middleware redirects everything else here). On success the Go API
 // sets the session cookie and we navigate into the app.
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useState } from "react";
 import { login, register } from "@/lib/api";
+import { passwordProblem } from "@/lib/password";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -263,28 +265,19 @@ export default function LoginPage() {
                   ? "Create account"
                   : "Sign in"}
             </button>
+            {!isRegister && (
+                  <Link
+                    href="/forgot-password"
+                    className="text-center text-sm font-medium text-emerald-800 underline-offset-4 hover:underline"
+                  >
+                    Forgot password?
+                  </Link>
+            )}
           </form>
         </div>
       </div>
     </main>
   );
-}
-
-// passwordProblem returns a message when the password fails the strength policy,
-// or null when it's strong enough. This mirrors the rule the Go API enforces, so
-// the user gets instant feedback before the request is sent.
-function passwordProblem(pw: string): string | null {
-  if (pw.length < 8) {
-    return "Password must be at least 8 characters long";
-  }
-  const hasUpper = /[A-Z]/.test(pw);
-  const hasLower = /[a-z]/.test(pw);
-  const hasDigit = /[0-9]/.test(pw);
-  const hasSymbol = /[^A-Za-z0-9]/.test(pw);
-  if (!hasUpper || !hasLower || !hasDigit || !hasSymbol) {
-    return "Password must include an uppercase letter, a lowercase letter, a number, and a symbol";
-  }
-  return null;
 }
 
 // PasswordChecklist shows each strength rule and ticks it off live as the user
@@ -293,6 +286,7 @@ function passwordProblem(pw: string): string | null {
 function PasswordChecklist({ password }: { password: string }) {
   const rules = [
     { label: "At least 8 characters", met: password.length >= 8 },
+    { label: "At most 72 bytes", met: new TextEncoder().encode(password).length <= 72 },
     { label: "An uppercase letter", met: /[A-Z]/.test(password) },
     { label: "A lowercase letter", met: /[a-z]/.test(password) },
     { label: "A number", met: /[0-9]/.test(password) },

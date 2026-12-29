@@ -12,14 +12,21 @@ export function middleware(req: NextRequest) {
   const hasSession = req.cookies.has("session");
   const { pathname } = req.nextUrl;
   const isLogin = pathname === "/login";
+  const isPublicPasswordRoute =
+    pathname === "/forgot-password" || pathname === "/reset-password";
 
-  if (!hasSession && !isLogin) {
+  if (!hasSession && !isLogin && !isPublicPasswordRoute) {
     return NextResponse.redirect(new URL("/login", req.url));
   }
   if (hasSession && isLogin) {
     return NextResponse.redirect(new URL("/overview", req.url));
   }
-  return NextResponse.next();
+  const response = NextResponse.next();
+  if (pathname === "/reset-password") {
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("Cache-Control", "no-store");
+  }
+  return response;
 }
 
 // Run on every route except Next internals, the API proxy, and static assets.

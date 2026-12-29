@@ -144,10 +144,11 @@ if needed; the database role needs permission to alter that table for the upgrad
 
 ### Accounts & sessions
 
-Every route except `GET /health` and `/auth/*` requires a logged-in user. Register
-an account, then log in — the API sets a signed, HttpOnly `session` cookie that the
-browser (and the `/api` proxy) send on every request, scoping all data to that
-user. Passwords are stored only as bcrypt hashes.
+Every route except `GET /health`, the login/register/logout/me endpoints, and the
+password-reset endpoints requires a logged-in user. Register an account, then log
+in — the API sets a signed, HttpOnly `session` cookie that the browser (and the
+`/api` proxy) send on every request, scoping all data to that user. Passwords are
+stored only as bcrypt hashes.
 
 Two optional environment variables control sessions:
 
@@ -156,6 +157,19 @@ Two optional environment variables control sessions:
   everyone is logged out on each restart.
 - `COOKIE_SECURE` — set to `true` to mark the cookie HTTPS-only (leave unset for
   `http://localhost` development).
+
+Signed-in users can change their password from the sidebar user controls; this
+requires the current password and signs out other sessions. The login page also
+supports one-time password-reset links sent to the account email. Reset links
+expire after 30 minutes and are stored as hashes.
+
+Password reset email requires a TLS-enabled SMTP relay. Configure `SMTP_HOST`,
+`SMTP_PORT` (defaults to `587`), `SMTP_FROM`, and optionally `SMTP_USERNAME` /
+`SMTP_PASSWORD` together. `SMTP_TLS_MODE` is `starttls` by default, or `implicit`
+for implicit TLS. `APP_BASE_URL` sets the frontend origin in reset links and
+defaults to `http://localhost:3000`; non-local URLs must use HTTPS. Without
+SMTP configuration, password-change while signed in remains available, while
+forgot-password requests report that email delivery is unavailable.
 
 ### Frontend (Next.js)
 
@@ -181,6 +195,48 @@ account, then the sidebar gives you expenses, the budget sheet, income, savings,
 investments, debts, the habit tracker, the Year at a Glance calendar, and the
 travel planner. Initial data is server-rendered; create/update/delete happen
 client-side.
+
+### Safely moving data from an in-memory server
+
+The in-memory store is erased when its API process stops. Use **Backup & Restore**
+in the signed-in app to download a local JSON backup before stopping it. Choose
+an income month range that covers all of your history; the legacy income API
+does not provide an all-month listing. The backup contains no passwords.
+
+To migrate while leaving the old in-memory API running:
+
+1. On the old app (`http://localhost:3000`), open **Backup & Restore** and
+   download the JSON file. Keep the old API process running.
+2. Start PostgreSQL if needed: `DB_PORT=5433 docker compose up -d db`.
+3. In a separate terminal at the repository root, start a persistent API on a
+   second port:
+
+   ```bash
+   DATABASE_URL="postgres://expense:expense@localhost:5433/expenses?sslmode=disable" \
+     PORT=8081 go run .
+   ```
+
+4. In another terminal, start an isolated Next.js dev instance that proxies to
+   that API. Use `127.0.0.1` rather than `localhost` so its session cookie does
+   not replace the old app's cookie; the separate build directory also avoids
+   the existing Next.js dev server's lock and build files:
+
+   ```bash
+   cd web
+   NEXT_DIST_DIR=.next-migration BACKEND_URL=http://127.0.0.1:8081 \
+     npm run dev:web -- --port 3001
+   ```
+
+5. Open `http://127.0.0.1:3001`, register with the same username, email, and
+   name as the backup but a new password, then upload and restore it from
+   **Backup & Restore**. Restore checks that the account is empty and matches
+   the backup profile.
+6. Review the restored expenses, budgets, income, savings, investments, debts,
+   habits, and saved documents. Keep the downloaded backup. Only after verifying
+   the persistent account should you stop the old in-memory server.
+
+If restore reports an error after it has started writing, keep the original
+backup and do not retry into the partially restored account.
 
 ### Full stack in Docker (app + database)
 
@@ -232,7 +288,7 @@ Three sibling resources with the same shape, grouped by a `YYYY-MM` month.
 
 | Method | Path                  | Body (JSON)               | Success |
 |--------|-----------------------|---------------------------|---------|
-| GET    | `/income?month=`      | –                         | 200     |
+| GET    | `/income?month=`      | –                         | 200 (omitted month returns all income) |
 | POST   | `/income`             | `{source, amount, month}` | 201     |
 | DELETE | `/income/{id}`        | –                         | 204     |
 | GET    | `/savings?month=`     | –                         | 200     |

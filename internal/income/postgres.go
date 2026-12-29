@@ -30,10 +30,11 @@ func NewPostgresStore(ctx context.Context, connString string) (*PostgresStore, e
 // Close releases every connection in the pool. Call it on shutdown.
 func (s *PostgresStore) Close() { s.pool.Close() }
 
-// List returns the caller's income for a month, ordered by ID.
+// List returns the caller's income for a month, or all months when month is
+// empty. Results are ordered by ID.
 func (s *PostgresStore) List(ctx context.Context, month string) ([]Income, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, source, amount, month FROM income WHERE user_id = $1 AND month = $2 ORDER BY id`,
+		`SELECT id, source, amount, month FROM income WHERE user_id = $1 AND ($2 = '' OR month = $2) ORDER BY id`,
 		auth.UserID(ctx), month)
 	if err != nil {
 		return nil, fmt.Errorf("querying income: %w", err)

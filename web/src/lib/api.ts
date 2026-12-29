@@ -182,6 +182,39 @@ export async function logout(): Promise<void> {
   if (!res.ok) throw new Error(`logout failed (${res.status})`);
 }
 
+export async function requestPasswordReset(email: string): Promise<{ message: string }> {
+  return handle<{ message: string }>(
+    await fetch("/api/auth/password/reset/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    }),
+  );
+}
+
+export async function resetPassword(token: string, password: string): Promise<void> {
+  await handle<{ message: string }>(
+    await fetch("/api/auth/password/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, password }),
+    }),
+  );
+}
+
+export async function changePassword(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<void> {
+  await handle<{ message: string }>(
+    await fetch("/api/auth/password/change", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+  );
+}
+
 // --- Income ---
 //
 // Money received, grouped by "YYYY-MM" month. The list is loaded client-side so
